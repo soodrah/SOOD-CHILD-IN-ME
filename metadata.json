@@ -1,0 +1,6 @@
+{
+  "name": "The child in me — Studio",
+  "description": "Your warm sunlit YouTube channel partner studio to plan, script, produce short videos, voiceovers, banners, and thumbnails, optimize SEO, schedule posts, and grow The child in me toward monetization.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

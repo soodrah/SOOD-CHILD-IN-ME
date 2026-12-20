@@ -1,0 +1,278 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core security primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidStr(val, min, max) {
+      return val is string && val.size() >= min && val.size() <= max;
+    }
+
+    function isOptionalStr(data, field, max) {
+      return !(field in data) || (data[field] is string && data[field].size() <= max);
+    }
+
+    function isOptionalStringList(data, field, maxSize) {
+      return !(field in data)
+        || (data[field] is list
+          && data[field].size() <= maxSize
+          && (data[field].size() == 0 || data[field][0] is string));
+    }
+
+    function isValidPillar(val) {
+      return val in ['stories_wonder', 'tech_wonder', 'crafts_curiosity', 'family_learning'];
+    }
+
+    function isValidProfile(data, userId) {
+      return data.ownerId == userId
+        && isValidId(data.ownerId)
+        && isValidStr(data.channelName, 1, 120)
+        && isOptionalStr(data, 'handle', 80)
+        && isOptionalStr(data, 'lensStatement', 240)
+        && isOptionalStr(data, 'tagline', 200)
+        && isOptionalStr(data, 'bio', 1200)
+        && isValidPillar(data.anchorPillar)
+        && data.anchorMixTarget is int && data.anchorMixTarget >= 30 && data.anchorMixTarget <= 90
+        && data.shortsPerWeek is int && data.shortsPerWeek >= 0 && data.shortsPerWeek <= 21
+        && data.longFormPerWeek is int && data.longFormPerWeek >= 0 && data.longFormPerWeek <= 7
+        && data.defaultAudience in ['all_ages_general', 'made_for_kids']
+        && data.yppTargetTier in ['early_access', 'full_ad_revenue']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChecklistItem(data, userId) {
+      return data.ownerId == userId
+        && isValidId(data.ownerId)
+        && isValidStr(data.title, 1, 140)
+        && data.category in ['strategy', 'branding', 'account', 'content', 'monetization']
+        && isOptionalStr(data, 'description', 400)
+        && data.completed is bool
+        && data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 100
+        && isOptionalStr(data, 'notes', 600)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidContentItem(data, userId) {
+      return data.ownerId == userId
+        && isValidId(data.ownerId)
+        && isValidStr(data.title, 1, 140)
+        && isOptionalStr(data, 'hook', 300)
+        && isValidPillar(data.pillar)
+        && isOptionalStr(data, 'seriesLabel', 80)
+        && data.format in ['short', 'long_form']
+        && data.stage in ['idea', 'scripted', 'in_production', 'ready', 'scheduled', 'published']
+        && (!('lensFit' in data) || data.lensFit in ['strong', 'needs_reframe', 'off_brand'])
+        && isOptionalStr(data, 'lensNote', 400)
+        && isOptionalStr(data, 'scriptBody', 12000)
+        && isOptionalStr(data, 'storyboardSummary', 4000)
+        && isOptionalStringList(data, 'seoTitleOptions', 5)
+        && isOptionalStr(data, 'seoDescription', 5000)
+        && isOptionalStringList(data, 'seoTags', 30)
+        && isOptionalStringList(data, 'seoHashtags', 10)
+        && isOptionalStr(data, 'pinnedComment', 800)
+        && data.madeForKids is bool
+        && isOptionalStr(data, 'audienceNote', 500)
+        && isOptionalStr(data, 'scheduledAt', 64)
+        && isOptionalStr(data, 'videoMediaId', 128)
+        && isOptionalStr(data, 'voiceoverMediaId', 128)
+        && isOptionalStr(data, 'musicMediaId', 128)
+        && isOptionalStr(data, 'thumbnailMediaId', 128)
+        && isOptionalStr(data, 'youtubeVideoId', 64)
+        && (!('source' in data) || data.source in ['partner', 'user'])
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMediaAsset(data, userId) {
+      return data.ownerId == userId
+        && isValidId(data.ownerId)
+        && isValidId(data.assetId)
+        && data.kind in ['video', 'voiceover', 'music', 'thumbnail', 'banner', 'shorts_cover', 'avatar']
+        && isValidStr(data.label, 1, 140)
+        && isValidStr(data.mimeType, 1, 80)
+        && isOptionalStr(data, 'aspectRatio', 16)
+        && isOptionalStr(data, 'prompt', 1200)
+        && isOptionalStr(data, 'contentItemId', 128)
+        && isValidStr(data.url, 1, 300)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPartnerMessage(data, userId) {
+      return data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.role in ['user', 'assistant']
+        && isValidStr(data.content, 1, 6000)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAnalyticsSnapshot(data, userId) {
+      return data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.date is string && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.source in ['youtube_api', 'manual']
+        && data.subscribers is int && data.subscribers >= 0
+        && data.publicWatchHours365 is number && data.publicWatchHours365 >= 0
+        && data.shortsViews90 is int && data.shortsViews90 >= 0
+        && data.totalViews is int && data.totalViews >= 0
+        && data.publicUploads90 is int && data.publicUploads90 >= 0
+        && isOptionalStr(data, 'note', 400)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPartnerReport(data, userId) {
+      return data.ownerId == userId
+        && isValidId(data.ownerId)
+        && isValidStr(data.title, 1, 140)
+        && isOptionalStr(data, 'periodLabel', 64)
+        && data.dataSource in ['youtube_api', 'manual', 'pipeline_only']
+        && isValidStr(data.summary, 1, 1000)
+        && isOptionalStringList(data, 'wins', 10)
+        && isOptionalStringList(data, 'adjustments', 10)
+        && isOptionalStringList(data, 'nextWeekPlan', 10)
+        && isOptionalStr(data, 'monetizationNote', 800)
+        && data.createdAt is timestamp;
+    }
+
+    match /users/{userId} {
+      match /profile/{profileId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(profileId);
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(profileId)
+          && isValidProfile(incoming(), userId)
+          && incoming().keys().hasAll(['ownerId', 'channelName', 'anchorPillar', 'anchorMixTarget', 'shortsPerWeek', 'longFormPerWeek', 'defaultAudience', 'yppTargetTier', 'createdAt', 'updatedAt'])
+          && incoming().keys().hasOnly(['ownerId', 'channelName', 'handle', 'lensStatement', 'tagline', 'bio', 'anchorPillar', 'anchorMixTarget', 'shortsPerWeek', 'longFormPerWeek', 'defaultAudience', 'yppTargetTier', 'createdAt', 'updatedAt'])
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(profileId)
+          && isValidProfile(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['channelName', 'handle', 'lensStatement', 'tagline', 'bio', 'anchorPillar', 'anchorMixTarget', 'shortsPerWeek', 'longFormPerWeek', 'defaultAudience', 'yppTargetTier', 'updatedAt']);
+        allow delete: if isVerifiedOwner(userId) && isValidId(profileId);
+      }
+
+      match /checklist/{itemId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(itemId);
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(itemId)
+          && isValidChecklistItem(incoming(), userId)
+          && incoming().keys().hasAll(['ownerId', 'title', 'category', 'completed', 'sortOrder', 'createdAt', 'updatedAt'])
+          && incoming().keys().hasOnly(['ownerId', 'title', 'category', 'description', 'completed', 'sortOrder', 'notes', 'createdAt', 'updatedAt'])
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(itemId)
+          && isValidChecklistItem(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['completed', 'notes', 'title', 'description', 'updatedAt']);
+        allow delete: if isVerifiedOwner(userId) && isValidId(itemId);
+      }
+
+      match /content/{contentId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(contentId);
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(contentId)
+          && isValidContentItem(incoming(), userId)
+          && incoming().keys().hasAll(['ownerId', 'title', 'pillar', 'format', 'stage', 'madeForKids', 'createdAt', 'updatedAt'])
+          && incoming().keys().hasOnly(['ownerId', 'title', 'hook', 'pillar', 'seriesLabel', 'format', 'stage', 'lensFit', 'lensNote', 'scriptBody', 'storyboardSummary', 'seoTitleOptions', 'seoDescription', 'seoTags', 'seoHashtags', 'pinnedComment', 'madeForKids', 'audienceNote', 'scheduledAt', 'videoMediaId', 'voiceoverMediaId', 'musicMediaId', 'thumbnailMediaId', 'youtubeVideoId', 'source', 'createdAt', 'updatedAt'])
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(contentId)
+          && isValidContentItem(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'hook', 'pillar', 'seriesLabel', 'format', 'stage', 'lensFit', 'lensNote', 'scriptBody', 'storyboardSummary', 'seoTitleOptions', 'seoDescription', 'seoTags', 'seoHashtags', 'pinnedComment', 'madeForKids', 'audienceNote', 'scheduledAt', 'videoMediaId', 'voiceoverMediaId', 'musicMediaId', 'thumbnailMediaId', 'youtubeVideoId', 'updatedAt']);
+        allow delete: if isVerifiedOwner(userId) && isValidId(contentId);
+      }
+
+      match /media/{assetDocId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(assetDocId);
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(assetDocId)
+          && isValidMediaAsset(incoming(), userId)
+          && incoming().keys().hasAll(['ownerId', 'assetId', 'kind', 'label', 'mimeType', 'url', 'createdAt'])
+          && incoming().keys().hasOnly(['ownerId', 'assetId', 'kind', 'label', 'mimeType', 'aspectRatio', 'prompt', 'contentItemId', 'url', 'createdAt'])
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isVerifiedOwner(userId) && isValidId(assetDocId);
+      }
+
+      match /partnerMessages/{messageId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(messageId);
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(messageId)
+          && isValidPartnerMessage(incoming(), userId)
+          && incoming().keys().hasAll(['ownerId', 'role', 'content', 'createdAt'])
+          && incoming().keys().hasOnly(['ownerId', 'role', 'content', 'createdAt'])
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isVerifiedOwner(userId) && isValidId(messageId);
+      }
+
+      match /analyticsSnapshots/{snapshotId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(snapshotId);
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(snapshotId)
+          && isValidAnalyticsSnapshot(incoming(), userId)
+          && incoming().keys().hasAll(['ownerId', 'date', 'source', 'subscribers', 'publicWatchHours365', 'shortsViews90', 'totalViews', 'publicUploads90', 'createdAt'])
+          && incoming().keys().hasOnly(['ownerId', 'date', 'source', 'subscribers', 'publicWatchHours365', 'shortsViews90', 'totalViews', 'publicUploads90', 'note', 'createdAt'])
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isVerifiedOwner(userId) && isValidId(snapshotId);
+      }
+
+      match /partnerReports/{reportId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(reportId);
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(reportId)
+          && isValidPartnerReport(incoming(), userId)
+          && incoming().keys().hasAll(['ownerId', 'title', 'dataSource', 'summary', 'createdAt'])
+          && incoming().keys().hasOnly(['ownerId', 'title', 'periodLabel', 'dataSource', 'summary', 'wins', 'adjustments', 'nextWeekPlan', 'monetizationNote', 'createdAt'])
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isVerifiedOwner(userId) && isValidId(reportId);
+      }
+    }
+  }
+}

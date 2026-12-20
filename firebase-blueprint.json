@@ -1,0 +1,174 @@
+{
+  "entities": {
+    "ChannelProfile": {
+      "title": "ChannelProfile",
+      "description": "Creator channel strategy, brand voice, anchor pillar mix, and YouTube Partner Program goal for The child in me.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "channelName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "handle": { "type": "string", "maxLength": 80 },
+        "lensStatement": { "type": "string", "maxLength": 240 },
+        "tagline": { "type": "string", "maxLength": 200 },
+        "bio": { "type": "string", "maxLength": 1200 },
+        "anchorPillar": { "type": "string", "enum": ["stories_wonder", "tech_wonder", "crafts_curiosity", "family_learning"] },
+        "anchorMixTarget": { "type": "integer" },
+        "shortsPerWeek": { "type": "integer" },
+        "longFormPerWeek": { "type": "integer" },
+        "defaultAudience": { "type": "string", "enum": ["all_ages_general", "made_for_kids"] },
+        "yppTargetTier": { "type": "string", "enum": ["early_access", "full_ad_revenue"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "channelName", "anchorPillar", "anchorMixTarget", "shortsPerWeek", "longFormPerWeek", "defaultAudience", "yppTargetTier", "createdAt", "updatedAt"]
+    },
+    "ChecklistItem": {
+      "title": "ChecklistItem",
+      "description": "Channel setup and launch readiness checklist step.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "category": { "type": "string", "enum": ["strategy", "branding", "account", "content", "monetization"] },
+        "description": { "type": "string", "maxLength": 400 },
+        "completed": { "type": "boolean" },
+        "sortOrder": { "type": "integer" },
+        "notes": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "category", "completed", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "ContentItem": {
+      "title": "ContentItem",
+      "description": "A Short or weekly long-form video piece tracked from idea to published YouTube video.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "hook": { "type": "string", "maxLength": 300 },
+        "pillar": { "type": "string", "enum": ["stories_wonder", "tech_wonder", "crafts_curiosity", "family_learning"] },
+        "seriesLabel": { "type": "string", "maxLength": 80 },
+        "format": { "type": "string", "enum": ["short", "long_form"] },
+        "stage": { "type": "string", "enum": ["idea", "scripted", "in_production", "ready", "scheduled", "published"] },
+        "lensFit": { "type": "string", "enum": ["strong", "needs_reframe", "off_brand"] },
+        "lensNote": { "type": "string", "maxLength": 400 },
+        "scriptBody": { "type": "string", "maxLength": 12000 },
+        "storyboardSummary": { "type": "string", "maxLength": 4000 },
+        "seoTitleOptions": { "type": "array" },
+        "seoDescription": { "type": "string", "maxLength": 5000 },
+        "seoTags": { "type": "array" },
+        "seoHashtags": { "type": "array" },
+        "pinnedComment": { "type": "string", "maxLength": 800 },
+        "madeForKids": { "type": "boolean" },
+        "audienceNote": { "type": "string", "maxLength": 500 },
+        "scheduledAt": { "type": "string", "maxLength": 64 },
+        "videoMediaId": { "type": "string", "maxLength": 128 },
+        "voiceoverMediaId": { "type": "string", "maxLength": 128 },
+        "musicMediaId": { "type": "string", "maxLength": 128 },
+        "thumbnailMediaId": { "type": "string", "maxLength": 128 },
+        "youtubeVideoId": { "type": "string", "maxLength": 64 },
+        "source": { "type": "string", "enum": ["partner", "user"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "pillar", "format", "stage", "madeForKids", "createdAt", "updatedAt"]
+    },
+    "MediaAsset": {
+      "title": "MediaAsset",
+      "description": "Lightweight metadata record for server-stored generated video, audio, thumbnail, banner, or avatar files.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["video", "voiceover", "music", "thumbnail", "banner", "shorts_cover", "avatar"] },
+        "label": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "mimeType": { "type": "string", "maxLength": 80 },
+        "aspectRatio": { "type": "string", "maxLength": 16 },
+        "prompt": { "type": "string", "maxLength": 1200 },
+        "contentItemId": { "type": "string", "maxLength": 128 },
+        "url": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "assetId", "kind", "label", "mimeType", "url", "createdAt"]
+    },
+    "PartnerMessage": {
+      "title": "PartnerMessage",
+      "description": "Conversation turn between the creator and the channel co-producer partner.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["user", "assistant"] },
+        "content": { "type": "string", "minLength": 1, "maxLength": 6000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "role", "content", "createdAt"]
+    },
+    "AnalyticsSnapshot": {
+      "title": "AnalyticsSnapshot",
+      "description": "Channel milestone snapshot sourced either from YouTube Analytics API or manual creator entry.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "source": { "type": "string", "enum": ["youtube_api", "manual"] },
+        "subscribers": { "type": "integer" },
+        "publicWatchHours365": { "type": "number" },
+        "shortsViews90": { "type": "integer" },
+        "totalViews": { "type": "integer" },
+        "publicUploads90": { "type": "integer" },
+        "note": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "date", "source", "subscribers", "publicWatchHours365", "shortsViews90", "totalViews", "publicUploads90", "createdAt"]
+    },
+    "PartnerReport": {
+      "title": "PartnerReport",
+      "description": "Saved weekly or monthly strategy review generated from real channel progress and pipeline.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "periodLabel": { "type": "string", "maxLength": 64 },
+        "dataSource": { "type": "string", "enum": ["youtube_api", "manual", "pipeline_only"] },
+        "summary": { "type": "string", "maxLength": 1000 },
+        "wins": { "type": "array" },
+        "adjustments": { "type": "array" },
+        "nextWeekPlan": { "type": "array" },
+        "monetizationNote": { "type": "string", "maxLength": 800 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "dataSource", "summary", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/profile/{profileId}": {
+      "schema": { "$ref": "#/entities/ChannelProfile" },
+      "description": "Private channel strategy and setup configuration scoped to the authenticated owner."
+    },
+    "/users/{userId}/checklist/{itemId}": {
+      "schema": { "$ref": "#/entities/ChecklistItem" },
+      "description": "Guided launch checklist steps for The child in me."
+    },
+    "/users/{userId}/content/{contentId}": {
+      "schema": { "$ref": "#/entities/ContentItem" },
+      "description": "Content pipeline records across all four pillars and both formats."
+    },
+    "/users/{userId}/media/{assetDocId}": {
+      "schema": { "$ref": "#/entities/MediaAsset" },
+      "description": "Lightweight metadata references to server-managed video, audio, and artwork assets."
+    },
+    "/users/{userId}/partnerMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/PartnerMessage" },
+      "description": "Co-producer conversation history between the creator and assistant."
+    },
+    "/users/{userId}/analyticsSnapshots/{snapshotId}": {
+      "schema": { "$ref": "#/entities/AnalyticsSnapshot" },
+      "description": "Real YouTube API or manually logged channel milestone snapshots."
+    },
+    "/users/{userId}/partnerReports/{reportId}": {
+      "schema": { "$ref": "#/entities/PartnerReport" },
+      "description": "Saved weekly and monthly strategy reviews."
+    }
+  }
+}
