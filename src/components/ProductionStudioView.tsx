@@ -18,6 +18,11 @@ import {
   updateContentItem,
 } from '../lib/channelDb';
 import {
+  buildThirtySecondPlan,
+  parseStoryboardBeats,
+  type StoryboardBeat,
+} from '../lib/storyboardParser';
+import {
   PILLAR_MAP,
   PILLARS,
   STAGE_LABELS,
@@ -74,8 +79,12 @@ export function ProductionStudioView({
   const [scheduledAt, setScheduledAt] = useState('');
 
   // Generation controls
+  const [videoMode, setVideoMode] = useState<'storyboard' | 'quick30' | 'single'>('storyboard');
+  const [beats, setBeats] = useState<StoryboardBeat[]>([]);
+  const [busyBeatIndex, setBusyBeatIndex] = useState<number | null>(null);
+  const [batchProgress, setBatchProgress] = useState<string | null>(null);
   const [videoPrompt, setVideoPrompt] = useState('');
-  const [videoDuration, setVideoDuration] = useState('8s');
+  const [videoDuration, setVideoDuration] = useState('10s');
   const [voice, setVoice] = useState('Kore');
   const [dualSpeaker, setDualSpeaker] = useState(false);
   const [secondSpeakerText, setSecondSpeakerText] = useState('');
@@ -123,6 +132,17 @@ export function ProductionStudioView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeItem?.id]);
 
+  useEffect(() => {
+    if (!activeItem) return;
+    const parsed = parseStoryboardBeats(storyboardSummary, title);
+    if (videoMode === 'quick30') {
+      setBeats(buildThirtySecondPlan(storyboardSummary, title));
+    } else if (videoMode === 'storyboard') {
+      setBeats(parsed.length > 0 ? parsed : buildThirtySecondPlan('', title));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeItem?.id, storyboardSummary, videoMode]);
+
   const linkedVideo = mediaAssets.find(
     (m) => m.assetId === activeItem?.videoMediaId,
   );
@@ -135,6 +155,21 @@ export function ProductionStudioView({
   const linkedThumb = mediaAssets.find(
     (m) => m.assetId === activeItem?.thumbnailMediaId,
   );
+  const beatClipMap = new Map<number, MediaAsset>();
+  if (activeItem) {
+    for (const asset of mediaAssets) {
+      if (asset.kind !== 'video' || asset.contentItemId !== activeItem.id) continue;
+      const match = asset.label.match(/^Scene\s+(\d+)\b/i);
+      if (!match) continue;
+      const beatNum = Number.parseInt(match[1], 10);
+      if (!beatClipMap.has(beatNum - 1)) {
+        beatClipMap.set(beatNum - 1, asset);
+      }
+    }
+  }
+  const orderedBeatClips = Array.from(beatClipMap.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map((entry) => entry[1]);
   const linkedFinalVideo = activeItem
     ? mediaAssets.find(
         (m) =>
@@ -143,7 +178,9 @@ export function ProductionStudioView({
           m.label.startsWith('Final assembled video'),
       )
     : undefined;
-  const uploadTargetVideo = linkedFinalVideo ?? linkedVideo;
+  const uploadTargetVideo = linkedFinalVideo ?? orderedBeatClips[0] ?? linkedVideo;
+  const hasAnyVideoForAssembly = orderedBeatClips.length > 0 || Boolean(linkedVideo);
+  const plannedTotalSec = beats.reduce((sum, b) => sum + b.durationSec, 0);
   const thumbnailOptions = mediaAssets.filter(
     (m) => m.kind === 'thumbnail' || m.kind === 'shorts_cover',
   );
@@ -419,9 +456,85 @@ export function ProductionStudioView({
     }
   };
 
+  const generateBeatClip = async (beat: StoryboardBeat): Promise<boolean> => {
+    if (!activeItem) return false;
+    setBusyBeatIndex(beat.index);
+    try {
+      const aspectRatio = format === 'short' ? '9:16' : '16:9';
+      const resp = await fetch('/api/studio/video', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: beat.prompt.trim(),
+          aspectRatio,
+          duration: `${beat.durationSec}s`,
+          resolution: '720p',
+        }),
+      });
+      const data = (await resp.json()) as {
+        assetId?: string;
+        mimeType?: string;
+        url?: string;
+        error?: string;
+      };
+      if (!resp.ok || !data.assetId || !data.url) {
+        throw new Error(data.error || `Scene ${beat.index + 1} generation failed.`);
+      }
+      await saveMediaAssetRecord(uid, {
+        assetId: data.assetId,
+        kind: 'video',
+        label: `Scene ${beat.index + 1} — ${beat.title} (${beat.durationSec}s)`,
+        mimeType: data.mimeType || 'video/mp4',
+        aspectRatio,
+        prompt: beat.prompt.trim(),
+        contentItemId: activeItem.id,
+        url: data.url,
+      });
+      await updateContentItem(uid, activeItem.id, {
+        videoMediaId: data.assetId,
+        stage: stage === 'idea' || stage === 'scripted' ? 'in_production' : stage,
+      });
+      onNotify(`Scene ${beat.index + 1} (${beat.title}) generated.`);
+      return true;
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : `Scene ${beat.index + 1} failed.`);
+      return false;
+    } finally {
+      setBusyBeatIndex(null);
+    }
+  };
+
+  const handleGenerateAllMissingBeats = async () => {
+    if (!activeItem || beats.length === 0) return;
+    const missing = beats.filter((b) => !beatClipMap.has(b.index));
+    const queue = missing.length > 0 ? missing : beats;
+    setVideoBusy(true);
+    try {
+      let generated = 0;
+      for (let i = 0; i < queue.length; i++) {
+        setBatchProgress(`Generating scene ${i + 1} of ${queue.length} (${queue[i].title})...`);
+        const ok = await generateBeatClip(queue[i]);
+        if (!ok) break;
+        generated += 1;
+      }
+      if (generated === queue.length) {
+        onNotify(`All ${generated} step-by-step scenes are ready! Click Assemble final video below.`);
+      }
+    } finally {
+      setBatchProgress(null);
+      setVideoBusy(false);
+    }
+  };
+
   const handleAssembleFinalVideo = async () => {
-    if (!activeItem || !linkedVideo) {
-      onNotify('Generate a video clip in Step 1 first.');
+    const useSequence = videoMode !== 'single' && orderedBeatClips.length > 0;
+    const clipAssetIds = useSequence
+      ? orderedBeatClips.map((c) => c.assetId)
+      : linkedVideo
+        ? [linkedVideo.assetId]
+        : [];
+    if (!activeItem || clipAssetIds.length === 0) {
+      onNotify('Generate at least one video clip in Step 1 first.');
       return;
     }
     if (!linkedVoice && !linkedMusic) {
@@ -434,7 +547,8 @@ export function ProductionStudioView({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          videoAssetId: linkedVideo.assetId,
+          videoAssetId: linkedVideo?.assetId,
+          clipAssetIds,
           voiceAssetId: linkedVoice?.assetId,
           musicAssetId: linkedMusic?.assetId,
           musicVolume: musicVolume / 100,
@@ -446,18 +560,20 @@ export function ProductionStudioView({
         mimeType?: string;
         url?: string;
         durationSec?: number;
+        clipCount?: number;
         error?: string;
       };
       if (!resp.ok || !data.assetId || !data.url) {
         throw new Error(data.error || 'Could not assemble final video.');
       }
+      const sceneTag = data.clipCount && data.clipCount > 1 ? ` · ${data.clipCount} scenes` : '';
       await saveMediaAssetRecord(uid, {
         assetId: data.assetId,
         kind: 'video',
-        label: `Final assembled video — ${title.slice(0, 60)} (${data.durationSec ?? ''}s)`,
+        label: `Final assembled video — ${title.slice(0, 50)} (${data.durationSec ?? ''}s${sceneTag})`,
         mimeType: data.mimeType || 'video/mp4',
         aspectRatio: format === 'short' ? '9:16' : '16:9',
-        prompt: `Assembled final video (music ${musicVolume}%)`,
+        prompt: `Assembled final video (music ${musicVolume}%, ${data.clipCount ?? 1} clip(s))`,
         contentItemId: activeItem.id,
         url: data.url,
       });
@@ -468,7 +584,7 @@ export function ProductionStudioView({
         prev === 'idea' || prev === 'scripted' || prev === 'in_production' ? 'ready' : prev,
       );
       onNotify(
-        `Final ${data.durationSec ? `${data.durationSec}s ` : ''}video assembled and ready to download or upload!`,
+        `Final ${data.durationSec ? `${data.durationSec}s ` : ''}video assembled from ${data.clipCount ?? 1} scene(s) and ready!`,
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Video assembly failed.');
@@ -834,67 +950,214 @@ export function ProductionStudioView({
                 {/* MEDIA TAB */}
                 {tab === 'media' && (
                   <div className="space-y-6">
-                    {/* Video clip generator */}
-                    <div className="pb-6 border-b border-[#E7E2D8] space-y-3">
-                      <div className="flex items-center gap-2">
-                        <Film className="w-4 h-4 text-[#1F4E46]" />
-                        <h3 className="text-sm font-semibold text-[#1F2421]">
-                          1. Generate short video clip ({format === 'short' ? '9:16 Vertical' : '16:9 Landscape'})
-                        </h3>
-                      </div>
-                      <textarea
-                        rows={2}
-                        value={videoPrompt}
-                        onChange={(e) => setVideoPrompt(e.target.value)}
-                        placeholder="Describe the scene, lighting, movement, and warm storybook tone..."
-                        className="w-full px-3 py-2 rounded-lg border border-[#E7E2D8] bg-[#FAF8F4] text-sm focus:outline-none focus:border-[#1F4E46]"
-                      />
-                      <div className="flex flex-wrap items-center gap-3">
-                        <select
-                          value={videoDuration}
-                          onChange={(e) => setVideoDuration(e.target.value)}
-                          className="px-3 py-2 rounded-lg border border-[#E7E2D8] bg-[#FAF8F4] text-xs font-mono"
-                        >
-                          <option value="5s">5 seconds</option>
-                          <option value="8s">8 seconds</option>
-                          <option value="10s">10 seconds</option>
-                          <option value="12s">12 seconds</option>
-                          <option value="15s">15 seconds</option>
-                        </select>
-                        <button
-                          type="button"
-                          onClick={() => void handleGenerateVideo()}
-                          disabled={videoBusy || !videoPrompt.trim()}
-                          className="px-4 py-2 rounded-lg bg-[#1F4E46] text-white text-xs font-medium hover:bg-[#163A34] flex items-center gap-2 disabled:opacity-60"
-                        >
-                          {videoBusy ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <Sparkles className="w-3.5 h-3.5" />
-                          )}
-                          {videoBusy ? 'Generating clip (may take ~1-2 min)...' : 'Generate video clip'}
-                        </button>
-                      </div>
-                      {linkedVideo && (
-                        <div className="mt-3 p-4 rounded-lg bg-[#FAF8F4] border border-[#E7E2D8] flex flex-col sm:flex-row gap-4 items-start">
-                          <video
-                            src={linkedVideo.url}
-                            controls
-                            className={`rounded-lg bg-black ${
-                              format === 'short' ? 'w-44 aspect-[9/16]' : 'w-full sm:w-72 aspect-video'
-                            }`}
-                          />
-                          <div className="space-y-2">
-                            <p className="text-xs font-medium text-[#1F2421]">
-                              {linkedVideo.label}
-                            </p>
-                            <a
-                              href={`${linkedVideo.url}?download=1`}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white border border-[#E7E2D8] text-xs font-medium text-[#1F2421] hover:border-[#1F4E46]"
+                    {/* Video scene sequence generator */}
+                    <div className="pb-6 border-b border-[#E7E2D8] space-y-4">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <Film className="w-4 h-4 text-[#1F4E46]" />
+                          <h3 className="text-sm font-semibold text-[#1F2421]">
+                            1. Generate video scenes ({format === 'short' ? '9:16 Vertical' : '16:9 Landscape'})
+                          </h3>
+                        </div>
+                        <div className="inline-flex p-1 bg-[#F3EFE7] rounded-lg gap-1 w-fit">
+                          {(
+                            [
+                              ['storyboard', 'Full storyboard'],
+                              ['quick30', '30s 3-step'],
+                              ['single', 'Single clip'],
+                            ] as const
+                          ).map(([modeId, modeLabel]) => (
+                            <button
+                              key={modeId}
+                              type="button"
+                              onClick={() => setVideoMode(modeId)}
+                              className={`px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap transition-colors ${
+                                videoMode === modeId
+                                  ? 'bg-white text-[#1F2421] shadow-sm'
+                                  : 'text-[#5C635D] hover:text-[#1F2421]'
+                              }`}
                             >
-                              <Download className="w-3.5 h-3.5" />
-                              Download MP4
-                            </a>
+                              {modeLabel}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {videoMode === 'single' ? (
+                        <>
+                          <textarea
+                            rows={2}
+                            value={videoPrompt}
+                            onChange={(e) => setVideoPrompt(e.target.value)}
+                            placeholder="Describe the scene, lighting, movement, and warm storybook tone..."
+                            className="w-full px-3 py-2 rounded-lg border border-[#E7E2D8] bg-[#FAF8F4] text-sm focus:outline-none focus:border-[#1F4E46]"
+                          />
+                          <div className="flex flex-wrap items-center gap-3">
+                            <select
+                              value={videoDuration}
+                              onChange={(e) => setVideoDuration(e.target.value)}
+                              className="px-3 py-2 rounded-lg border border-[#E7E2D8] bg-[#FAF8F4] text-xs font-mono"
+                            >
+                              {[3, 5, 6, 8, 10, 12, 15].map((sec) => (
+                                <option key={sec} value={`${sec}s`}>
+                                  {sec} seconds
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() => void handleGenerateVideo()}
+                              disabled={videoBusy || !videoPrompt.trim()}
+                              className="px-4 py-2 rounded-lg bg-[#1F4E46] text-white text-xs font-medium hover:bg-[#163A34] flex items-center gap-2 disabled:opacity-60"
+                            >
+                              {videoBusy ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Sparkles className="w-3.5 h-3.5" />
+                              )}
+                              {videoBusy ? 'Generating clip...' : 'Generate video clip'}
+                            </button>
+                          </div>
+                          {linkedVideo && (
+                            <div className="mt-3 p-4 rounded-lg bg-[#FAF8F4] border border-[#E7E2D8] flex flex-col sm:flex-row gap-4 items-start">
+                              <video
+                                src={linkedVideo.url}
+                                controls
+                                className={`rounded-lg bg-black ${
+                                  format === 'short' ? 'w-44 aspect-[9/16]' : 'w-full sm:w-72 aspect-video'
+                                }`}
+                              />
+                              <div className="space-y-2">
+                                <p className="text-xs font-medium text-[#1F2421]">
+                                  {linkedVideo.label}
+                                </p>
+                                <a
+                                  href={`${linkedVideo.url}?download=1`}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white border border-[#E7E2D8] text-xs font-medium text-[#1F2421] hover:border-[#1F4E46]"
+                                >
+                                  <Download className="w-3.5 h-3.5" />
+                                  Download MP4
+                                </a>
+                              </div>
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <div className="space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <p className="text-xs text-[#5C635D]">
+                              {beats.length} scenes · {plannedTotalSec}s total (each clip generated
+                              separately up to 15s, then stitched in order so viewers see every step).
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => void handleGenerateAllMissingBeats()}
+                              disabled={videoBusy || busyBeatIndex !== null || beats.length === 0}
+                              className="px-4 py-2 rounded-lg bg-[#1F4E46] text-white text-xs font-medium hover:bg-[#163A34] flex items-center gap-2 whitespace-nowrap disabled:opacity-60"
+                            >
+                              {videoBusy ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Sparkles className="w-3.5 h-3.5" />
+                              )}
+                              {batchProgress
+                                ? batchProgress
+                                : orderedBeatClips.length >= beats.length && beats.length > 0
+                                  ? 'Regenerate all scenes'
+                                  : `Generate ${beats.filter((b) => !beatClipMap.has(b.index)).length} missing scenes`}
+                            </button>
+                          </div>
+
+                          <div className="space-y-2.5">
+                            {beats.map((beat) => {
+                              const clip = beatClipMap.get(beat.index);
+                              const isBusy = busyBeatIndex === beat.index;
+                              return (
+                                <div
+                                  key={`${videoMode}-${beat.index}`}
+                                  className="p-3.5 rounded-lg bg-[#FAF8F4] border border-[#E7E2D8] space-y-2.5"
+                                >
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="min-w-0">
+                                      <p className="text-xs font-semibold text-[#1F2421]">
+                                        Scene {beat.index + 1} · {beat.title}
+                                        {beat.timeRange ? ` (${beat.timeRange})` : ''}
+                                      </p>
+                                    </div>
+                                    <div className="flex items-center gap-2 shrink-0">
+                                      <select
+                                        value={beat.durationSec}
+                                        onChange={(e) => {
+                                          const nextSec = Number(e.target.value);
+                                          setBeats((prev) =>
+                                            prev.map((item) =>
+                                              item.index === beat.index
+                                                ? { ...item, durationSec: nextSec }
+                                                : item,
+                                            ),
+                                          );
+                                        }}
+                                        className="px-2 py-1 rounded-md border border-[#E7E2D8] bg-white text-[11px] font-mono"
+                                      >
+                                        {[3, 4, 5, 6, 7, 8, 9, 10, 12, 15].map((sec) => (
+                                          <option key={sec} value={sec}>
+                                            {sec}s
+                                          </option>
+                                        ))}
+                                      </select>
+                                      <button
+                                        type="button"
+                                        onClick={() => void generateBeatClip(beat)}
+                                        disabled={isBusy || videoBusy}
+                                        className="px-3 py-1 rounded-md bg-white border border-[#E7E2D8] text-[11px] font-medium text-[#1F2421] hover:border-[#1F4E46] flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60"
+                                      >
+                                        {isBusy ? (
+                                          <Loader2 className="w-3 h-3 animate-spin" />
+                                        ) : (
+                                          <Sparkles className="w-3 h-3 text-[#1F4E46]" />
+                                        )}
+                                        {isBusy ? 'Generating...' : clip ? 'Regenerate' : 'Generate scene'}
+                                      </button>
+                                    </div>
+                                  </div>
+
+                                  <textarea
+                                    rows={2}
+                                    value={beat.prompt}
+                                    onChange={(e) => {
+                                      const nextPrompt = e.target.value;
+                                      setBeats((prev) =>
+                                        prev.map((item) =>
+                                          item.index === beat.index
+                                            ? { ...item, prompt: nextPrompt }
+                                            : item,
+                                        ),
+                                      );
+                                    }}
+                                    className="w-full px-2.5 py-1.5 rounded-md border border-[#E7E2D8] bg-white text-xs leading-relaxed focus:outline-none focus:border-[#1F4E46]"
+                                  />
+
+                                  {clip && (
+                                    <div className="flex items-center gap-3 pt-1">
+                                      <video
+                                        src={clip.url}
+                                        controls
+                                        className={`rounded-md bg-black ${
+                                          format === 'short' ? 'w-20 aspect-[9/16]' : 'w-32 aspect-video'
+                                        }`}
+                                      />
+                                      <a
+                                        href={`${clip.url}?download=1`}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-[#E7E2D8] text-[11px] text-[#1F2421]"
+                                      >
+                                        <Download className="w-3 h-3" />
+                                        MP4
+                                      </a>
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
                           </div>
                         </div>
                       )}
@@ -1043,7 +1306,7 @@ export function ProductionStudioView({
                         <button
                           type="button"
                           onClick={() => void handleAssembleFinalVideo()}
-                          disabled={assembleBusy || !linkedVideo || (!linkedVoice && !linkedMusic)}
+                          disabled={assembleBusy || !hasAnyVideoForAssembly || (!linkedVoice && !linkedMusic)}
                           className="px-4 py-2 rounded-lg bg-[#1F4E46] text-white text-xs font-medium hover:bg-[#163A34] flex items-center gap-2 whitespace-nowrap disabled:opacity-50"
                         >
                           {assembleBusy ? (
@@ -1051,13 +1314,27 @@ export function ProductionStudioView({
                           ) : (
                             <Sparkles className="w-3.5 h-3.5" />
                           )}
-                          {assembleBusy ? 'Assembling video...' : linkedFinalVideo ? 'Re-assemble final video' : 'Assemble final video'}
+                          {assembleBusy
+                            ? 'Assembling video...'
+                            : linkedFinalVideo
+                              ? 'Re-assemble final video'
+                              : orderedBeatClips.length > 1
+                                ? `Assemble ${orderedBeatClips.length} scenes into final video`
+                                : 'Assemble final video'}
                         </button>
                       </div>
 
-                      {!linkedVideo && (
+                      {orderedBeatClips.length > 1 && videoMode !== 'single' && (
+                        <p className="text-xs text-[#2E6F40]">
+                          Ready to stitch {orderedBeatClips.length} step-by-step scenes in order
+                          {linkedVoice ? ' with your narration' : ''}
+                          {linkedMusic ? ' and background music' : ''}.
+                        </p>
+                      )}
+
+                      {!hasAnyVideoForAssembly && (
                         <p className="text-xs text-[#B4690E]">
-                          Generate a video clip in Step 1 first so there is footage to loop.
+                          Generate at least one scene clip in Step 1 first.
                         </p>
                       )}
 

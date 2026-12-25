@@ -30,7 +30,10 @@ async function probeDurationSeconds(filePath: string): Promise<number> {
 }
 
 export interface AssembleVideoOptions {
-  videoAssetId: string;
+  /** Single fallback video clip (used when clipAssetIds is empty). */
+  videoAssetId?: string;
+  /** Ordered sequence of storyboard beat clip asset IDs (e.g., Beat 1 -> Beat 6). */
+  clipAssetIds?: string[];
   voiceAssetId?: string;
   musicAssetId?: string;
   musicVolume?: number;
@@ -39,22 +42,33 @@ export interface AssembleVideoOptions {
 
 export interface AssembleVideoResult extends StoredMediaMeta {
   durationSec: number;
+  clipCount: number;
   includedVoice: boolean;
   includedMusic: boolean;
 }
 
 /**
- * Loops the generated video clip to match the narration duration, mixes the
- * background music softly underneath with gentle fade-in/fade-out, and exports
- * a YouTube-ready H.264/AAC MP4 saved in `.studio-media/`.
+ * Assembles either a single looping clip OR an ordered multi-scene storyboard
+ * sequence (up to 8 clips), mixes the full narration + softly ducked music bed
+ * with gentle fade-in/fade-out, and saves one YouTube-ready H.264/AAC MP4.
  */
 export async function assembleFinalVideo(
   options: AssembleVideoOptions,
 ): Promise<AssembleVideoResult> {
-  const videoInfo = readMediaFile(options.videoAssetId);
-  if (!videoInfo) {
-    throw new Error('Video clip not found. Please generate a video clip first.');
+  const rawClipIds = Array.isArray(options.clipAssetIds) && options.clipAssetIds.length > 0
+    ? options.clipAssetIds.slice(0, 8)
+    : options.videoAssetId
+      ? [options.videoAssetId]
+      : [];
+
+  const clipInfos = rawClipIds
+    .map((id) => readMediaFile(id))
+    .filter((info): info is NonNullable<ReturnType<typeof readMediaFile>> => Boolean(info));
+
+  if (clipInfos.length === 0) {
+    throw new Error('No video clips found. Please generate at least one video clip first.');
   }
+
   const voiceInfo = options.voiceAssetId ? readMediaFile(options.voiceAssetId) : null;
   const musicInfo = options.musicAssetId ? readMediaFile(options.musicAssetId) : null;
 
@@ -62,14 +76,21 @@ export async function assembleFinalVideo(
     throw new Error('Generate a voiceover narration or music loop before assembling.');
   }
 
-  const videoDuration = await probeDurationSeconds(videoInfo.filePath);
+  const clipDurations = await Promise.all(
+    clipInfos.map((info) => probeDurationSeconds(info.filePath)),
+  );
+  const totalClipsDuration = clipDurations.reduce((sum, d) => sum + d, 0);
   const voiceDuration = voiceInfo ? await probeDurationSeconds(voiceInfo.filePath) : 0;
   const musicDuration = musicInfo ? await probeDurationSeconds(musicInfo.filePath) : 0;
 
-  // Match the full narration length (+0.6s breathing tail); fallback to video/music duration.
+  const isMultiClip = clipInfos.length > 1;
+  // For multi-clip sequences, match the narration length if present (never cut off steps prematurely!).
   const rawTarget = voiceInfo
-    ? voiceDuration + 0.6
-    : Math.max(videoDuration, Math.min(musicDuration || 30, 30));
+    ? Math.max(voiceDuration + 0.6, isMultiClip ? Math.min(totalClipsDuration, voiceDuration + 3) : 0)
+    : isMultiClip
+      ? totalClipsDuration
+      : Math.max(totalClipsDuration, Math.min(musicDuration || 30, 30));
+
   const targetDuration = Math.min(Math.max(rawTarget, 3), 180);
 
   const isShort = options.format !== 'long_form';
@@ -88,12 +109,36 @@ export async function assembleFinalVideo(
     `studio-final-${crypto.randomUUID().replace(/-/g, '')}.mp4`,
   );
 
-  const args: string[] = ['-y', '-stream_loop', '-1', '-i', videoInfo.filePath];
-  const filterParts: string[] = [
-    `[0:v]scale=${targetW}:${targetH}:force_original_aspect_ratio=increase,crop=${targetW}:${targetH},fps=30,format=yuv420p[vout]`,
-  ];
+  const args: string[] = ['-y'];
+  const filterParts: string[] = [];
+  let nextIdx = 0;
 
-  let nextIdx = 1;
+  if (isMultiClip) {
+    const concatInputs: string[] = [];
+    for (let i = 0; i < clipInfos.length; i++) {
+      args.push('-i', clipInfos[i].filePath);
+      const inputIdx = nextIdx++;
+      filterParts.push(
+        `[${inputIdx}:v]scale=${targetW}:${targetH}:force_original_aspect_ratio=increase,crop=${targetW}:${targetH},setsar=1,fps=30,format=yuv420p[v${i}]`,
+      );
+      concatInputs.push(`[v${i}]`);
+    }
+    const padTail = Math.max(0, targetDuration - totalClipsDuration + 0.5);
+    if (padTail > 0.05) {
+      filterParts.push(
+        `${concatInputs.join('')}concat=n=${clipInfos.length}:v=1:a=0,tpad=stop_mode=clone:stop_duration=${padTail.toFixed(2)}[vout]`,
+      );
+    } else {
+      filterParts.push(`${concatInputs.join('')}concat=n=${clipInfos.length}:v=1:a=0[vout]`);
+    }
+  } else {
+    args.push('-stream_loop', '-1', '-i', clipInfos[0].filePath);
+    const inputIdx = nextIdx++;
+    filterParts.push(
+      `[${inputIdx}:v]scale=${targetW}:${targetH}:force_original_aspect_ratio=increase,crop=${targetW}:${targetH},setsar=1,fps=30,format=yuv420p[vout]`,
+    );
+  }
+
   let voiceIdx = -1;
   let musicIdx = -1;
 
@@ -157,12 +202,13 @@ export async function assembleFinalVideo(
   );
 
   try {
-    await execFileAsync('ffmpeg', args, { timeout: 180_000, maxBuffer: 8 * 1024 * 1024 });
+    await execFileAsync('ffmpeg', args, { timeout: 240_000, maxBuffer: 10 * 1024 * 1024 });
     const outBuffer = fs.readFileSync(tempOut);
     const saved = saveMediaBuffer(outBuffer, 'video/mp4');
     return {
       ...saved,
       durationSec: Math.round(targetDuration),
+      clipCount: clipInfos.length,
       includedVoice: Boolean(voiceInfo),
       includedMusic: Boolean(musicInfo),
     };

@@ -116,6 +116,8 @@ export const STUDIO_ASSETS = {
   bannerStarter: '/src/assets/images/channel_banner_starter_1797702973453.jpg',
   avatarStarter: '/src/assets/images/channel_avatar_starter_1797702974236.jpg',
   thumbnailWonder: '/src/assets/images/studio_thumbnail_wonder_1797702973285.jpg',
+  paperBridgeThumb: '/src/assets/images/paper_bridge_thumb_16x9_v2_1798210704925.jpg',
+  paperBridgeCover: '/src/assets/images/paper_bridge_cover_9x16_1798210685694.jpg',
 };
 
 // Real YouTube Partner Program thresholds (checked Dec 2026)

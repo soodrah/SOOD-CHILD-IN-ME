@@ -855,8 +855,8 @@ Extra Creator Notes: ${notes || 'Keep tone warm, crisp, curious, and appealing t
 
 Return JSON with:
 - "scriptBody": Full spoken narration script with timestamps (e.g., [0:00-0:04] Hook...) ready to read into Text-to-Speech.
-- "storyboardSummary": Visual beat-by-beat shot list and AI video/image prompts for key scenes.
-- "suggestedVideoPrompt": One concise cinematic prompt (under 60 words) for generating a hero 9:16 or 16:9 clip with gemini-omni-1.2-flash.`,
+- "storyboardSummary": Beat-by-beat visual shot list separated by " || ". Start with "GLOBAL VISUAL STYLE: ... || " then each beat formatted as "BEAT 1 [0:00-0:05] HOOK: ... AI Prompt: <self-contained action prompt showing the physical step, never skipping to the final result>" so each clip can be generated in sequence (keep every beat 3–15 seconds).
+- "suggestedVideoPrompt": One concise cinematic opening-beat prompt (under 60 words) for generating a hook clip with gemini-omni-1.2-flash.`,
       response_format: {
         type: 'text',
         mime_type: 'application/json',
@@ -1106,9 +1106,11 @@ app.post('/api/studio/video', async (req, res) => {
         ]
       : prompt;
 
-    const safeDuration = ['5s', '8s', '10s', '12s', '15s'].includes(duration || '')
-      ? duration
-      : '8s';
+    const parsedDur = Number.parseInt(String(duration || '8s').replace(/[^\d]/g, ''), 10);
+    const clampedDur = Number.isFinite(parsedDur)
+      ? Math.min(15, Math.max(3, parsedDur))
+      : 8;
+    const safeDuration = `${clampedDur}s`;
 
     const interaction = await mediaBetaAi.interactions.create(
       {
@@ -1266,19 +1268,23 @@ app.post('/api/studio/music', async (req, res) => {
 
 app.post('/api/studio/assemble', async (req, res) => {
   try {
-    const { videoAssetId, voiceAssetId, musicAssetId, musicVolume, format } = req.body as {
-      videoAssetId?: string;
-      voiceAssetId?: string;
-      musicAssetId?: string;
-      musicVolume?: number;
-      format?: 'short' | 'long_form';
-    };
-    if (!videoAssetId) {
-      res.status(400).json({ error: 'Generate a video clip before assembling your final video.' });
+    const { videoAssetId, clipAssetIds, voiceAssetId, musicAssetId, musicVolume, format } =
+      req.body as {
+        videoAssetId?: string;
+        clipAssetIds?: string[];
+        voiceAssetId?: string;
+        musicAssetId?: string;
+        musicVolume?: number;
+        format?: 'short' | 'long_form';
+      };
+    const hasClips = Array.isArray(clipAssetIds) && clipAssetIds.length > 0;
+    if (!videoAssetId && !hasClips) {
+      res.status(400).json({ error: 'Generate at least one video clip before assembling your final video.' });
       return;
     }
     const result = await assembleFinalVideo({
       videoAssetId,
+      clipAssetIds,
       voiceAssetId,
       musicAssetId,
       musicVolume,
