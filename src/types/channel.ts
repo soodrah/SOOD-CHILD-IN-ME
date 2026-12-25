@@ -240,7 +240,7 @@ export const VIDEO_STYLE_LIST: VideoStylePreset[] = Object.values(VIDEO_STYLES);
 // Bundled warm sunlit storybook & playful 3D wonder assets from generate_image
 export const STUDIO_ASSETS = {
   heroDesk: '/src/assets/images/studio_hero_desk_1797702973954.jpg',
-  bannerStarter: '/src/assets/images/channel_banner_minime_egg_1798213155236.jpg',
+  bannerStarter: '/src/assets/images/channel_banner_safezone_1798223566149.jpg',
   avatarStarter: '/src/assets/images/channel_avatar_egg_wonder_1798213155880.jpg',
   thumbnailWonder: '/src/assets/images/studio_thumbnail_wonder_1797702973285.jpg',
   paperBridgeThumb: '/src/assets/images/paper_bridge_thumb_16x9_v2_1798210704925.jpg',

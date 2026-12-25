@@ -377,6 +377,8 @@ function StudioApp() {
               profile={profile}
               checklist={checklist}
               existingContentTitles={contentItems.map((item) => item.title)}
+              youtubeConnected={ytConnected}
+              onRequireYouTubeConnect={() => setActiveView('youtube')}
               onNotify={notify}
               onNavigate={setActiveView}
             />

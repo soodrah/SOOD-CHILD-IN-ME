@@ -605,6 +605,72 @@ app.post('/api/youtube/banner', async (req, res) => {
   }
 });
 
+app.post('/api/youtube/description', async (req, res) => {
+  if (!requireOrigin(req, res)) return;
+  const token = await getYouTubeTokenOr401(req, res);
+  if (!token) return;
+  try {
+    const { description } = req.body as { description?: string };
+    const cleanDesc = String(description || '').trim().slice(0, 1000);
+    if (!cleanDesc) {
+      res.status(400).json({ error: 'Channel bio text is required.' });
+      return;
+    }
+
+    const chResp = await fetch(
+      'https://www.googleapis.com/youtube/v3/channels?part=brandingSettings&mine=true',
+      { headers: { Authorization: `Bearer ${token}` } },
+    );
+    const chJson = (await chResp.json()) as {
+      items?: Array<{ id: string; brandingSettings?: Record<string, unknown> }>;
+      error?: { message?: string };
+    };
+    const channel = chJson.items?.[0];
+    if (!chResp.ok || !channel) {
+      res.status(chResp.ok ? 404 : chResp.status).json({
+        error: chJson.error?.message || 'No YouTube channel found for this Google account.',
+      });
+      return;
+    }
+
+    const existingChannelSettings =
+      (channel.brandingSettings?.['channel'] as Record<string, unknown>) || {};
+    const nextBranding = {
+      ...(channel.brandingSettings || {}),
+      channel: {
+        ...existingChannelSettings,
+        description: cleanDesc,
+      },
+    };
+    const updateResp = await fetch(
+      'https://www.googleapis.com/youtube/v3/channels?part=brandingSettings',
+      {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          id: channel.id,
+          brandingSettings: nextBranding,
+        }),
+      },
+    );
+    if (!updateResp.ok) {
+      const errJson = (await updateResp.json()) as { error?: { message?: string } };
+      res.status(updateResp.status).json({
+        error: errJson.error?.message || 'Failed to update YouTube channel bio.',
+      });
+      return;
+    }
+    res.json({ ok: true, description: cleanDesc });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Channel bio update failed.',
+    });
+  }
+});
+
 app.post('/api/youtube/thumbnails', async (req, res) => {
   if (!requireOrigin(req, res)) return;
   const token = await getYouTubeTokenOr401(req, res);

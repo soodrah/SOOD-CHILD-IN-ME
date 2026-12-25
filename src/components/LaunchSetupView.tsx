@@ -1,4 +1,4 @@
-import { Check, Loader2, Sparkles } from 'lucide-react';
+import { Check, Download, ExternalLink, Loader2, Sparkles, Upload } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import {
   createContentItem,
@@ -21,6 +21,8 @@ interface LaunchSetupViewProps {
   profile: ChannelProfile | null;
   checklist: ChecklistItem[];
   existingContentTitles?: string[];
+  youtubeConnected?: boolean;
+  onRequireYouTubeConnect?: () => void;
   onNotify: (msg: string) => void;
   onNavigate: (view: AppView) => void;
 }
@@ -30,6 +32,8 @@ export function LaunchSetupView({
   profile,
   checklist,
   existingContentTitles = [],
+  youtubeConnected = false,
+  onRequireYouTubeConnect,
   onNotify,
   onNavigate,
 }: LaunchSetupViewProps) {
@@ -59,6 +63,7 @@ export function LaunchSetupView({
   const [generating, setGenerating] = useState(false);
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
+  const [pushingBio, setPushingBio] = useState(false);
 
   useEffect(() => {
     if (!profile) return;
@@ -187,6 +192,35 @@ export function LaunchSetupView({
       onNotify('Could not apply the starter launch kit. Please try again.');
     } finally {
       setApplyingKit(false);
+    }
+  };
+
+  const handlePushBioToYouTube = async () => {
+    if (!youtubeConnected) {
+      onRequireYouTubeConnect?.();
+      return;
+    }
+    const cleanBio = bio.trim();
+    if (!cleanBio) {
+      onNotify('Write or draft your channel bio first.');
+      return;
+    }
+    setPushingBio(true);
+    try {
+      const resp = await fetch('/api/youtube/description', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ description: cleanBio }),
+      });
+      const data = (await resp.json()) as { error?: string };
+      if (!resp.ok) throw new Error(data.error || 'Could not update YouTube channel bio.');
+      await updateChannelProfile(uid, { bio: cleanBio });
+      onNotify('Channel bio pushed live to your YouTube About page!');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Bio update failed.');
+    } finally {
+      setPushingBio(false);
     }
   };
 
@@ -519,6 +553,23 @@ export function LaunchSetupView({
               className="w-full px-3 py-2 rounded-lg border border-[#E7E2D8] bg-[#FAF8F4] text-sm leading-relaxed focus:outline-none focus:border-[#1F4E46]"
             />
           </label>
+          <button
+            type="button"
+            onClick={() => void handlePushBioToYouTube()}
+            disabled={pushingBio || !bio.trim()}
+            className="w-full px-4 py-2 rounded-lg bg-[#1F4E46] text-white text-xs font-medium hover:bg-[#163A34] transition-colors flex items-center justify-center gap-1.5 disabled:opacity-60"
+          >
+            {pushingBio ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Upload className="w-3.5 h-3.5" />
+            )}
+            {pushingBio
+              ? 'Publishing bio...'
+              : youtubeConnected
+                ? 'Push bio directly to YouTube'
+                : 'Connect YouTube to push bio'}
+          </button>
         </section>
       </div>
 
@@ -564,6 +615,92 @@ export function LaunchSetupView({
                 <p className="text-xs text-[#5C635D] mt-1 leading-relaxed">
                   {item.description}
                 </p>
+
+                {/* Quick one-click actions (automates what YouTube API permits; links directly where Google requires manual confirmation) */}
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  {item.id === 'step_2' && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => void handlePushBioToYouTube()}
+                        disabled={pushingBio || !bio.trim()}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#EAF1EF] text-[#1F4E46] text-[11px] font-medium hover:bg-[#DCE8E4] disabled:opacity-50"
+                      >
+                        <Upload className="w-3 h-3" />
+                        Push bio via API
+                      </button>
+                      <a
+                        href="https://studio.youtube.com/channel/editing/details"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#FAF8F4] border border-[#E7E2D8] text-[#1F2421] text-[11px] font-medium hover:bg-[#F3EFE7]"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        Open handle in YT Studio
+                      </a>
+                    </>
+                  )}
+                  {item.id === 'step_3' && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => onNavigate('artwork')}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#EAF1EF] text-[#1F4E46] text-[11px] font-medium hover:bg-[#DCE8E4]"
+                      >
+                        <Upload className="w-3 h-3" />
+                        Push banner in Artwork Lab
+                      </button>
+                      <a
+                        href={STUDIO_ASSETS.avatarStarter}
+                        download="the-child-in-me-avatar-800x800.jpg"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#FAF8F4] border border-[#E7E2D8] text-[#1F2421] text-[11px] font-medium hover:bg-[#F3EFE7]"
+                      >
+                        <Download className="w-3 h-3" />
+                        Save Avatar (manual)
+                      </a>
+                    </>
+                  )}
+                  {item.id === 'step_4' && (
+                    <a
+                      href="https://myaccount.google.com/security"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#FAF8F4] border border-[#E7E2D8] text-[#1F2421] text-[11px] font-medium hover:bg-[#F3EFE7]"
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                      Open Google Security
+                    </a>
+                  )}
+                  {item.id === 'step_5' && (
+                    <a
+                      href="https://studio.youtube.com"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#FAF8F4] border border-[#E7E2D8] text-[#1F2421] text-[11px] font-medium hover:bg-[#F3EFE7]"
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                      Open YT Studio Settings
+                    </a>
+                  )}
+                  {(item.id === 'step_6' || item.id === 'step_7') && (
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('studio')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#FAF8F4] border border-[#E7E2D8] text-[#1F2421] text-[11px] font-medium hover:bg-[#F3EFE7]"
+                    >
+                      Open Production Studio
+                    </button>
+                  )}
+                  {item.id === 'step_8' && (
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('youtube')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#FAF8F4] border border-[#E7E2D8] text-[#1F2421] text-[11px] font-medium hover:bg-[#F3EFE7]"
+                    >
+                      Open YouTube Sync
+                    </button>
+                  )}
+                </div>
 
                 {editingNoteId === item.id ? (
                   <div className="mt-2.5 flex items-center gap-2">

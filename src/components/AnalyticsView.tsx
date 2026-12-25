@@ -1,4 +1,18 @@
-import { BarChart3, Loader2, Plus, RefreshCw, Sparkles } from 'lucide-react';
+import {
+  BarChart3,
+  CheckCircle2,
+  Clock,
+  DollarSign,
+  Eye,
+  HeartHandshake,
+  Loader2,
+  Plus,
+  RefreshCw,
+  Repeat,
+  Sparkles,
+  Target,
+  TrendingUp,
+} from 'lucide-react';
 import { useState } from 'react';
 import {
   Area,
@@ -60,6 +74,7 @@ export function AnalyticsView({
   const [logNote, setLogNote] = useState('');
   const [savingLog, setSavingLog] = useState(false);
   const [generatingReport, setGeneratingReport] = useState(false);
+  const [adTierRule, setAdTierRule] = useState<'feb2027' | 'current'>('feb2027');
 
   const latestSnapshot = snapshots[0] ?? null;
   const subs = ytChannel ? ytChannel.subscribers : latestSnapshot?.subscribers ?? 0;
@@ -71,6 +86,57 @@ export function AnalyticsView({
   const uploads90 = latestSnapshot?.publicUploads90 ?? ytChannel?.videoCount ?? 0;
 
   const hasAnyStats = Boolean(ytChannel || latestSnapshot);
+
+  // Days remaining before YouTube's Feb 1, 2027 YPP doubling
+  const feb2027Cutoff = new Date('2027-02-01T00:00:00Z');
+  const daysUntilFeb2027 = Math.max(
+    0,
+    Math.ceil((feb2027Cutoff.getTime() - Date.now()) / (1000 * 60 * 60 * 24)),
+  );
+  const activeFullTarget =
+    adTierRule === 'feb2027' ? YPP_THRESHOLDS.fullFeb2027 : YPP_THRESHOLDS.fullCurrent;
+
+  const pct = (value: number, target: number) =>
+    Math.min(100, Math.round((Math.max(0, value) / Math.max(1, target)) * 100));
+  const remaining = (value: number, target: number) =>
+    Math.max(0, Math.round(target - Math.max(0, value)));
+
+  const renderProgressBar = (label: string, current: number, target: number, unit = '') => {
+    const p = pct(current, target);
+    const left = remaining(current, target);
+    const done = current >= target;
+    return (
+      <div className="space-y-1.5">
+        <div className="flex items-baseline justify-between gap-2 text-xs">
+          <span className="font-medium text-[#1F2421] flex items-center gap-1.5">
+            {done && <CheckCircle2 className="w-3.5 h-3.5 text-[#2E6F40] shrink-0" />}
+            {label}
+          </span>
+          <span className="font-mono tabular-nums text-[#1F2421]">
+            {current.toLocaleString()}
+            <span className="text-[#5C635D]">
+              {' '}
+              / {target.toLocaleString()}
+              {unit ? ` ${unit}` : ''}
+            </span>
+          </span>
+        </div>
+        <div className="h-2 w-full rounded-full bg-[#F3EFE7] overflow-hidden">
+          <div
+            className={`h-full rounded-full transition-all duration-500 ${
+              done ? 'bg-[#2E6F40]' : 'bg-[#1F4E46]'
+            }`}
+            style={{ width: `${Math.max(current > 0 ? 2 : 0, p)}%` }}
+          />
+        </div>
+        <p className="text-[11px] text-[#5C635D]">
+          {done
+            ? 'Goal reached!'
+            : `${left.toLocaleString()}${unit ? ` ${unit}` : ''} more to go (${p}%)`}
+        </p>
+      </div>
+    );
+  };
 
   const handleSaveSnapshot = async () => {
     setSavingLog(true);
@@ -377,50 +443,269 @@ export function AnalyticsView({
         )}
       </section>
 
-      {/* YPP Threshold Reference Table */}
-      <section className="bg-white border border-[#E7E2D8] rounded-xl overflow-hidden">
-        <div className="px-6 py-4 border-b border-[#E7E2D8]">
-          <h2 className="font-display text-lg font-semibold text-[#1F2421]">
-            YouTube Partner Program milestones
-          </h2>
+      {/* Plain-English Monetization Roadmap & Live YPP Trackers */}
+      <section className="space-y-5">
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
+          <div>
+            <h2 className="font-display text-2xl font-semibold text-[#1F2421]">
+              How your channel makes money (YouTube Partner Program)
+            </h2>
+            <p className="text-sm text-[#5C635D] mt-1 max-w-2xl">
+              YouTube unlocks income in <strong>2 stages</strong>. For each stage, hit the{' '}
+              <strong>Subscribers</strong> goal plus <strong>either</strong> Long-form Watch
+              Hours <strong>or</strong> Shorts Views—you never need both!
+            </p>
+          </div>
+          {daysUntilFeb2027 > 0 && (
+            <div className="px-3.5 py-2.5 rounded-lg bg-[#F8EFE3] border border-[#E6CEAC] text-xs text-[#7D4908] shrink-0 max-w-xs">
+              <p className="font-semibold flex items-center gap-1.5">
+                <Clock className="w-3.5 h-3.5 shrink-0" />
+                {daysUntilFeb2027} days before Feb 1, 2027 rule change
+              </p>
+              <p className="text-[11px] mt-0.5 leading-relaxed">
+                New ad-revenue apps double on Feb 1 (4k→8k hrs, 10M→20M Shorts). Channels
+                already accepted stay safe forever.
+              </p>
+            </div>
+          )}
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="bg-[#FAF8F4] border-b border-[#E7E2D8] text-left text-xs font-medium text-[#5C635D]">
-                <th className="px-6 py-3">Tier</th>
-                <th className="px-4 py-3 text-right">Subscribers</th>
-                <th className="px-4 py-3 text-right">Long-form hours (365d)</th>
-                <th className="px-4 py-3 text-right">OR Shorts views (90d)</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#E7E2D8] font-mono text-xs tabular-nums">
-              <tr>
-                <td className="px-6 py-3 font-sans font-medium text-[#1F2421]">
-                  {YPP_THRESHOLDS.earlyAccess.label}
-                </td>
-                <td className="px-4 py-3 text-right">500</td>
-                <td className="px-4 py-3 text-right">3,000 hrs</td>
-                <td className="px-4 py-3 text-right">3,000,000</td>
-              </tr>
-              <tr>
-                <td className="px-6 py-3 font-sans font-medium text-[#1F2421]">
-                  {YPP_THRESHOLDS.fullCurrent.label}
-                </td>
-                <td className="px-4 py-3 text-right">1,000</td>
-                <td className="px-4 py-3 text-right">4,000 hrs</td>
-                <td className="px-4 py-3 text-right">10,000,000</td>
-              </tr>
-              <tr className="bg-[#F8EFE3]/40">
-                <td className="px-6 py-3 font-sans font-medium text-[#B4690E]">
-                  {YPP_THRESHOLDS.fullFeb2027.label}
-                </td>
-                <td className="px-4 py-3 text-right">1,000</td>
-                <td className="px-4 py-3 text-right">8,000 hrs</td>
-                <td className="px-4 py-3 text-right">20,000,000</td>
-              </tr>
-            </tbody>
-          </table>
+
+        {/* 2 Visual Stage Cards with Live Progress Bars */}
+        <div className="grid lg:grid-cols-2 gap-5">
+          {/* STAGE 1 */}
+          <article className="bg-white border border-[#E7E2D8] rounded-xl p-6 space-y-5 flex flex-col">
+            <div className="flex items-start justify-between gap-3 border-b border-[#E7E2D8] pb-4">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-[#1F4E46]">
+                  Stage 1 · First income
+                </p>
+                <h3 className="font-display text-xl font-semibold text-[#1F2421] mt-0.5">
+                  Early Access (Fan Funding)
+                </h3>
+                <p className="text-xs text-[#5C635D] mt-1">
+                  Unlocks <strong>Channel Memberships</strong>, <strong>Super Thanks</strong>{' '}
+                  tips, <strong>Super Chats</strong>, and <strong>Shopping</strong> tags.
+                  (No ad money yet—that’s Stage 2.)
+                </p>
+              </div>
+              <HeartHandshake className="w-6 h-6 text-[#1F4E46] shrink-0 mt-1" />
+            </div>
+
+            <div className="space-y-4 flex-1">
+              {renderProgressBar(
+                'Subscribers',
+                subs,
+                YPP_THRESHOLDS.earlyAccess.subscribers,
+              )}
+              {renderProgressBar(
+                'Public uploads (last 90 days)',
+                uploads90,
+                YPP_THRESHOLDS.earlyAccess.uploads90,
+                'videos',
+              )}
+
+              <div className="pt-3 border-t border-dashed border-[#E7E2D8] space-y-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-[#5C635D]">
+                  Plus reach EITHER one below:
+                </p>
+                {renderProgressBar(
+                  'Option A: Long-form watch hours (last 12 mo)',
+                  watchHours,
+                  YPP_THRESHOLDS.earlyAccess.watchHours365,
+                  'hrs',
+                )}
+                <p className="text-[11px] font-semibold text-center text-[#8A918B]">— OR —</p>
+                {renderProgressBar(
+                  'Option B: Shorts views (last 90 days)',
+                  shortsViews,
+                  YPP_THRESHOLDS.earlyAccess.shortsViews90,
+                  'views',
+                )}
+              </div>
+            </div>
+
+            <p className="text-[11px] text-[#5C635D] bg-[#FAF8F4] border border-[#E7E2D8] rounded-lg px-3 py-2">
+              <strong>Heads-up:</strong> Shorts watch time does <em>not</em> count toward
+              Option A’s watch hours—only regular <strong>Long 16:9 videos</strong> count.
+            </p>
+          </article>
+
+          {/* STAGE 2 */}
+          <article className="bg-white border border-[#E7E2D8] rounded-xl p-6 space-y-5 flex flex-col">
+            <div className="flex items-start justify-between gap-3 border-b border-[#E7E2D8] pb-4">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-[#B4690E]">
+                  Stage 2 · Real ad revenue
+                </p>
+                <h3 className="font-display text-xl font-semibold text-[#1F2421] mt-0.5">
+                  Full Ad Revenue Partner
+                </h3>
+                <p className="text-xs text-[#5C635D] mt-1">
+                  Unlocks <strong>ad money on every Long 16:9 video</strong>,{' '}
+                  <strong>Shorts ad share</strong>, and{' '}
+                  <strong>YouTube Premium payouts</strong>—plus everything in Stage 1.
+                </p>
+              </div>
+              <DollarSign className="w-6 h-6 text-[#B4690E] shrink-0 mt-1" />
+            </div>
+
+            {/* Rule switcher */}
+            <div className="inline-flex p-1 bg-[#F3EFE7] rounded-lg gap-1 self-start">
+              <button
+                type="button"
+                onClick={() => setAdTierRule('feb2027')}
+                className={`px-3 py-1.5 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap ${
+                  adTierRule === 'feb2027'
+                    ? 'bg-white text-[#1F2421] shadow-sm'
+                    : 'text-[#5C635D] hover:text-[#1F2421]'
+                }`}
+              >
+                Starting Feb 1, 2027
+              </button>
+              <button
+                type="button"
+                onClick={() => setAdTierRule('current')}
+                className={`px-3 py-1.5 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap ${
+                  adTierRule === 'current'
+                    ? 'bg-white text-[#1F2421] shadow-sm'
+                    : 'text-[#5C635D] hover:text-[#1F2421]'
+                }`}
+              >
+                Before Feb 1, 2027
+              </button>
+            </div>
+
+            <div className="space-y-4 flex-1">
+              {renderProgressBar(
+                'Subscribers (never changes)',
+                subs,
+                activeFullTarget.subscribers,
+              )}
+
+              <div className="pt-3 border-t border-dashed border-[#E7E2D8] space-y-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-[#5C635D]">
+                  Plus reach EITHER one below:
+                </p>
+                {renderProgressBar(
+                  'Option A: Long-form watch hours (last 12 mo)',
+                  watchHours,
+                  activeFullTarget.watchHours365,
+                  'hrs',
+                )}
+                <p className="text-[11px] font-semibold text-center text-[#8A918B]">— OR —</p>
+                {renderProgressBar(
+                  'Option B: Shorts views (last 90 days)',
+                  shortsViews,
+                  activeFullTarget.shortsViews90,
+                  'views',
+                )}
+              </div>
+            </div>
+
+            <p className="text-[11px] text-[#5C635D] bg-[#FAF8F4] border border-[#E7E2D8] rounded-lg px-3 py-2">
+              {adTierRule === 'feb2027'
+                ? 'Recommended goal for a brand-new channel: plan around the 8,000-hour target so you’re never surprised on Feb 1.'
+                : 'If you somehow hit 1,000 subs + 4,000 hrs (or 10M Shorts views) before Jan 31, 2027, you lock in Full Ad Revenue for life!'}
+            </p>
+          </article>
+        </div>
+
+        {/* Plain-English Math: Why Long 16:9 + Shorts Together Wins */}
+        <div className="bg-white border border-[#E7E2D8] rounded-xl p-6 space-y-4">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h3 className="font-display text-lg font-semibold text-[#1F2421]">
+              Which path actually gets you paid faster? (Real math)
+            </h3>
+            <span className="text-[11px] text-[#5C635D]">
+              Example benchmarks for all-ages curiosity channels
+            </span>
+          </div>
+          <div className="grid md:grid-cols-2 gap-4 text-xs">
+            <div className="p-4 rounded-lg bg-[#EAF1EF]/60 border border-[#C6DBD5] space-y-1.5">
+              <p className="font-semibold text-[#1F4E46]">
+                Best for Watch Hours & Real Money → Weekly Long 16:9
+              </p>
+              <p className="text-[#1F2421] leading-relaxed">
+                If an <strong>8-minute episode</strong> holds viewers for 4 minutes on average,{' '}
+                <strong>8,000 hours ≈ 120,000 total views</strong> across your library (for example,
+                50 videos averaging ~2,400 views each). Long-form ads also pay far more—typically{' '}
+                <strong>$2 to $8+ per 1,000 views</strong> for US/all-ages science &amp; wonder.
+              </p>
+            </div>
+            <div className="p-4 rounded-lg bg-[#FAF8F4] border border-[#E7E2D8] space-y-1.5">
+              <p className="font-semibold text-[#1F2421]">
+                Best for Subscribers & Discovery → Daily Shorts
+              </p>
+              <p className="text-[#5C635D] leading-relaxed">
+                Hitting <strong>20M Shorts views in 90 days</strong> takes ~222,000 views{' '}
+                <em>every single day</em>, and Shorts ads typically pay only{' '}
+                <strong>$0.01 to $0.07 per 1,000 views</strong>. Instead, use Shorts as your{' '}
+                <strong>free spotlight</strong> to pull curious viewers over to your Long 16:9
+                episodes!
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* 4-Rule Algorithm Playbook */}
+        <div className="bg-white border border-[#E7E2D8] rounded-xl p-6 space-y-4">
+          <div>
+            <h3 className="font-display text-lg font-semibold text-[#1F2421]">
+              The 4 rules YouTube’s algorithm rewards most
+            </h3>
+            <p className="text-xs text-[#5C635D] mt-0.5">
+              Every successful channel hits these four signals—build every episode around them.
+            </p>
+          </div>
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+            <div className="p-4 rounded-lg bg-[#FAF8F4] border border-[#E7E2D8] space-y-1.5">
+              <Target className="w-4 h-4 text-[#1F4E46]" />
+              <p className="font-semibold text-[#1F2421]">1. First 3 seconds (Hook)</p>
+              <p className="text-[#5C635D] leading-relaxed">
+                Show the payoff visual immediately (the mug on folded paper!)—no slow logo
+                intros. Stop the scroll first, explain second.
+              </p>
+            </div>
+            <div className="p-4 rounded-lg bg-[#FAF8F4] border border-[#E7E2D8] space-y-1.5">
+              <Eye className="w-4 h-4 text-[#B4690E]" />
+              <p className="font-semibold text-[#1F2421]">2. Title + Thumbnail click</p>
+              <p className="text-[#5C635D] leading-relaxed">
+                Aim for <strong>5–8%+ click rate</strong> on Long 16:9. One visual surprise +
+                3–4 huge words readable on a phone screen.
+              </p>
+            </div>
+            <div className="p-4 rounded-lg bg-[#FAF8F4] border border-[#E7E2D8] space-y-1.5">
+              <TrendingUp className="w-4 h-4 text-[#355C7D]" />
+              <p className="font-semibold text-[#1F2421]">3. Keep them watching</p>
+              <p className="text-[#5C635D] leading-relaxed">
+                Change visuals every 4–7 seconds, drop mini curiosity twists, and keep silent
+                Mini-Me + Pip reacting to the narration.
+              </p>
+            </div>
+            <div className="p-4 rounded-lg bg-[#FAF8F4] border border-[#E7E2D8] space-y-1.5">
+              <Repeat className="w-4 h-4 text-[#2E6F40]" />
+              <p className="font-semibold text-[#1F2421]">4. Binge-worthy series</p>
+              <p className="text-[#5C635D] leading-relaxed">
+                Keep Mini-Me, Pip, and the blue-egg motif recognizable every episode so viewers
+                watch 2+ videos in a row—YouTube’s #1 growth trigger.
+              </p>
+            </div>
+          </div>
+
+          <div className="pt-3 border-t border-[#E7E2D8] text-xs text-[#5C635D] flex flex-wrap gap-x-6 gap-y-2">
+            <span>
+              <strong className="text-[#1F2421]">Extra income from Day 1:</strong> Affiliate
+              links for craft/science kits &amp; books in descriptions.
+            </span>
+            <span>
+              <strong className="text-[#1F2421]">“Not made for kids” edge:</strong> Keeps
+              comments, Super Thanks, memberships &amp; full-rate ads turned ON.
+            </span>
+            <span>
+              <strong className="text-[#1F2421]">Later upside:</strong> Family/STEM sponsors
+              often pay more than YouTube ads alone.
+            </span>
+          </div>
         </div>
       </section>
 

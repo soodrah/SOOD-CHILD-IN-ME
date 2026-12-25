@@ -47,7 +47,7 @@ const PRESETS: Record<
     defaultHeadline: 'The child in me',
     defaultSubline: 'Stories, curiosity & everyday tech — wonder, explained simply',
     defaultPrompt:
-      'Stylized 3D animated big-head mini-me wide shot of a joyful adult man with thick dark glasses sitting cross-legged on a warm sunlit wooden floor, smiling with childlike wonder while cradling a glowing sky-blue speckled surprise egg releasing warm golden sparkles and a tiny paper airplane, open creamy sunlit window space on the left, colorful unbranded storybook market shelves in soft bokeh, no text',
+      'Extreme ultra-wide panoramic zoomed-out 3D animated big-head mini-me YouTube channel banner with huge top and bottom margins. Scale the joyful adult man with neat dark hair, thick dark glasses, charcoal t-shirt, and glowing sky-blue speckled surprise egg releasing golden sparkles and a tiny paper airplane small enough that his entire head-to-egg silhouette sits inside the middle vertical third (36% to 63% from the top), placed right of center. Fill the upper 35% with sunlit studio ceiling and pendant lamps, lower 35% with oak floorboards and golden bokeh, clean sunlit window space on the left for title text, colorful soft-bokeh market shelves on the right, no text',
   },
   thumbnail: {
     label: 'Video Thumbnail (1280×720)',
@@ -214,22 +214,22 @@ interface TextBoxMetrics {
 }
 
 const DEFAULT_TEXT_POS: Record<PresetId, TextPos> = {
-  // Placed inside the sunlit left safe zone so the cracked blue egg & paper plane stay completely visible
-  banner: { x: 0.21, y: 0.48 },
+  // Centered inside the sunlit left window area within BOTH desktop & mobile safe zones
+  banner: { x: 0.39, y: 0.5 },
   thumbnail: { x: 0.5, y: 0.5 },
   shorts_cover: { x: 0.5, y: 0.48 },
   avatar: { x: 0.5, y: 0.5 },
 };
 
 const DEFAULT_TEXT_ALIGN: Record<PresetId, TextAlignId> = {
-  banner: 'left',
+  banner: 'center',
   thumbnail: 'center',
   shorts_cover: 'center',
   avatar: 'center',
 };
 
 const DEFAULT_SIZE_SCALE: Record<PresetId, number> = {
-  banner: 0.58,
+  banner: 0.56,
   thumbnail: 1.05,
   shorts_cover: 1.0,
   avatar: 1.0,
@@ -528,11 +528,11 @@ function drawEggPlaneAnimation(
   const raw = (elapsedSec % loopDur) / loopDur; // 0..1
   const sx = w / 2560;
 
-  // Origin right inside the glowing crack of the blue egg on the starter banner
-  const p0 = { x: w * 0.548, y: h * 0.585 };
-  const p1 = { x: w * 0.515, y: h * 0.275 };
-  const p2 = { x: w * 0.30, y: h * 0.145 };
-  const p3 = { x: w * 0.055, y: h * 0.265 };
+  // Origin right inside the glowing crack of the blue egg on the safe-zone banner
+  const p0 = { x: w * 0.648, y: h * 0.625 };
+  const p1 = { x: w * 0.575, y: h * 0.435 };
+  const p2 = { x: w * 0.415, y: h * 0.375 };
+  const p3 = { x: w * 0.205, y: h * 0.445 };
 
   // Soft pulsing golden aura inside the cracked egg opening
   const pulse = 0.5 + 0.5 * Math.sin(elapsedSec * 3.4);
@@ -912,13 +912,19 @@ export function ArtworkLabView({
       const mobileX = Math.round((w - mobileW) / 2);
 
       ctx.save();
-      ctx.strokeStyle = 'rgba(31, 78, 70, 0.85)';
+      // Gently shade out the top/bottom TV-only areas cropped away on desktop & mobile
+      ctx.fillStyle = 'rgba(20, 24, 21, 0.38)';
+      ctx.fillRect(0, 0, w, desktopY);
+      ctx.fillRect(0, desktopY + desktopH, w, h - (desktopY + desktopH));
+
+      ctx.strokeStyle = 'rgba(31, 78, 70, 0.9)';
       ctx.lineWidth = 5;
       ctx.setLineDash([18, 12]);
       ctx.strokeRect(0, desktopY, w, desktopH);
 
       ctx.strokeStyle = 'rgba(180, 105, 14, 0.95)';
       ctx.lineWidth = 6;
+      ctx.setLineDash([]);
       ctx.strokeRect(mobileX, desktopY, mobileW, desktopH);
       ctx.restore();
     }
@@ -1122,7 +1128,7 @@ export function ArtworkLabView({
         nextX = Math.max(0.04, Math.min(0.96, nextX));
         nextY = Math.max(0.08, Math.min(0.92, nextY));
 
-        const snapXTargets = presetId === 'banner' ? [0.215, 0.5, 0.785] : [0.5];
+        const snapXTargets = presetId === 'banner' ? [0.215, 0.39, 0.5, 0.785] : [0.5];
         const snapYTargets = [0.5];
         let sxGuide: number | null = null;
         let syGuide: number | null = null;
@@ -1531,7 +1537,7 @@ export function ArtworkLabView({
           </div>
           {presetId === 'banner' && showSafeZones && (
             <p className="text-[11px] text-[#5C635D]">
-              Pine dashed frame = Desktop width · Amber inner frame = Mobile &amp; all-device safe area. Guides are automatically hidden when exporting.
+              Shaded top/bottom = TV only (cropped on desktop &amp; phone) · Pine dashed = Desktop · Amber box = Mobile &amp; all-device safe area. Guides are automatically hidden when exporting.
             </p>
           )}
           <div className="pt-2 border-t border-[#E7E2D8] space-y-2">
