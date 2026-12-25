@@ -1,9 +1,67 @@
+import { VIDEO_STYLES, type VideoStyleId } from '../types/channel';
+
 export interface StoryboardBeat {
   index: number;
   title: string;
   timeRange: string;
   durationSec: number;
   prompt: string;
+}
+
+export function applyStyleToStoryboard(
+  storyboardSummary: string,
+  stylePreset: VideoStyleId,
+): string {
+  const style = VIDEO_STYLES[stylePreset];
+  const raw = (storyboardSummary || '').trim();
+  if (!raw) return '';
+  if (/GLOBAL\s+VISUAL\s+STYLE\s*:/i.test(raw)) {
+    return raw.replace(
+      /GLOBAL\s+VISUAL\s+STYLE\s*:\s*[^|]+/i,
+      `GLOBAL VISUAL STYLE: ${style.globalStyle} `,
+    );
+  }
+  return `GLOBAL VISUAL STYLE: ${style.globalStyle}. || ${raw}`;
+}
+
+export type VisualCastMode = 'solo_react' | 'duo_buddy' | 'native_talk';
+
+export const VISUAL_CAST_CUES: Record<VisualCastMode, string> = {
+  solo_react:
+    'Silent wordless pantomime acting like a classic Pixar short: expressive wide-eyed wonder, warm closed smiles, thoughtful nods, pointing fingers, and lively hands demonstrating the action.',
+  duo_buddy:
+    'Two signature characters side by side in silent wordless pantomime like a classic Pixar short: the glasses-wearing Mini-Me host happily demonstrating with hands and nodding, and his palm-sized curious sidekick Pip (speckled sky-blue egg mascot, big warm eyes, golden sparkle tuft, tilted mustard-yellow knit beanie, tiny cream arms, mini blue-and-white sneakers) clapping, hopping, pointing, and smiling in wordless wonder beside him.',
+  native_talk: '',
+};
+
+export function applyCastModeToPrompt(prompt: string, castMode: VisualCastMode): string {
+  const cleaned = prompt
+    .replace(/\s*(Action note:|Cast note:|Silent wordless pantomime|Two signature characters side by side)[^|]+$/i, '')
+    .replace(/\s*\.\s*$/, '')
+    .trim();
+  const cue = VISUAL_CAST_CUES[castMode];
+  if (!cue) return cleaned;
+  return `${cleaned}. ${cue}`;
+}
+
+export function applyFormatToPrompt(
+  prompt: string,
+  format: 'short' | 'long_form',
+): string {
+  const raw = (prompt || '').trim();
+  if (!raw) return raw;
+  if (format === 'long_form') {
+    return raw
+      .replace(/\bVertical\s+9:16\b/gi, 'Widescreen 16:9')
+      .replace(/\b9:16\s+vertical\b/gi, '16:9 landscape')
+      .replace(/\bvertical\s+framing\b/gi, 'widescreen landscape framing')
+      .replace(/\b9:16\b/g, '16:9');
+  }
+  return raw
+    .replace(/\bWidescreen\s+16:9\b/gi, 'Vertical 9:16')
+    .replace(/\b16:9\s+landscape\b/gi, '9:16 vertical')
+    .replace(/\bwidescreen\s+landscape\s+framing\b/gi, 'vertical framing')
+    .replace(/\b16:9\b/g, '9:16');
 }
 
 function clampOmniDuration(seconds: number): number {
@@ -27,7 +85,11 @@ function parseTimeToSeconds(token: string): number {
 export function parseStoryboardBeats(
   storyboardSummary: string,
   fallbackTitle: string,
+  stylePreset: VideoStyleId = 'animated_3d',
+  format: 'short' | 'long_form' = 'long_form',
 ): StoryboardBeat[] {
+  const style = VIDEO_STYLES[stylePreset];
+  const framingLabel = format === 'long_form' ? 'Widescreen 16:9' : 'Vertical 9:16';
   const raw = (storyboardSummary || '').trim();
   if (!raw) return [];
 
@@ -72,8 +134,24 @@ export function parseStoryboardBeats(
     let prompt = aiPromptMatch?.[1]?.trim() || chunk;
     prompt = prompt.replace(/\s+/g, ' ').trim();
 
-    if (globalStyle && !prompt.toLowerCase().includes('sunlit')) {
-      prompt = `${prompt}. Visual style: ${globalStyle}.`;
+    if (stylePreset !== 'tabletop_diagrams') {
+      prompt = prompt.replace(/,?\s*photorealistic\b/gi, '');
+      const styleRegex =
+        stylePreset === 'animated_3d'
+          ? /3d\s*animated|mini-me|pixar/i
+          : stylePreset === 'claymation'
+            ? /claymation|stop-motion|clay/i
+            : stylePreset === 'paper_diorama'
+              ? /paper-cutout|diorama|cardstock/i
+              : stylePreset === 'macro_miniature'
+                ? /tilt-shift|macro\s*miniature/i
+                : /watercolor|gouache|storybook\s*illustration/i;
+      if (!styleRegex.test(prompt)) {
+        prompt = `${style.label}: ${prompt}`;
+      }
+      prompt = `${prompt}. Visual style: ${style.globalStyle}`;
+    } else if (globalStyle && !prompt.toLowerCase().includes('amber vector')) {
+      prompt = `${prompt}. Visual style: ${style.globalStyle}`;
     }
 
     if (prompt.length > 10) {
@@ -82,7 +160,7 @@ export function parseStoryboardBeats(
         title: title || `Beat ${beatNum}`,
         timeRange,
         durationSec,
-        prompt: prompt.slice(0, 900),
+        prompt: applyFormatToPrompt(prompt, format).slice(0, 900),
       });
     }
   }
@@ -94,21 +172,21 @@ export function parseStoryboardBeats(
         title: 'Hook & Setup',
         timeRange: '0:00-0:10',
         durationSec: 10,
-        prompt: `Vertical 9:16 warm sunlit tabletop close-up demonstrating the setup and problem of "${fallbackTitle}", hands visible in motion, natural golden morning light, photorealistic, no text`,
+        prompt: `${framingLabel} ${style.samplePromptPrefix} — opening surprise of "${fallbackTitle}" featuring ${style.characterCue} in lively motion`,
       },
       {
         index: 1,
         title: 'Step-by-Step Build',
         timeRange: '0:10-0:20',
         durationSec: 10,
-        prompt: `Vertical 9:16 tight overhead shot showing hands actively performing the exact transformation steps for "${fallbackTitle}" clearly on a wooden kitchen table, crisp tactile motion, golden window light, photorealistic, no text`,
+        prompt: `${framingLabel} ${style.samplePromptPrefix} — close step-by-step demonstration of "${fallbackTitle}" featuring ${style.characterCue} clearly showing every move`,
       },
       {
         index: 2,
         title: 'Reveal & Payoff',
         timeRange: '0:20-0:30',
         durationSec: 10,
-        prompt: `Vertical 9:16 eye-level hero shot showing the finished result of "${fallbackTitle}" working steadily with warm morning light and gentle camera pull-back, photorealistic, no text`,
+        prompt: `${framingLabel} ${style.samplePromptPrefix} — joyful eye-level hero reveal of "${fallbackTitle}" working steadily with warm wonder glow and gentle pull-back`,
       },
     ];
   }
@@ -122,8 +200,12 @@ export function parseStoryboardBeats(
 export function buildThirtySecondPlan(
   storyboardSummary: string,
   fallbackTitle: string,
+  stylePreset: VideoStyleId = 'animated_3d',
+  format: 'short' | 'long_form' = 'long_form',
 ): StoryboardBeat[] {
-  const parsed = parseStoryboardBeats(storyboardSummary, fallbackTitle);
+  const style = VIDEO_STYLES[stylePreset];
+  const framingLabel = format === 'long_form' ? 'Widescreen 16:9' : 'Vertical 9:16';
+  const parsed = parseStoryboardBeats(storyboardSummary, fallbackTitle, stylePreset, format);
   if (parsed.length >= 3) {
     const first = parsed[0];
     const middle = parsed.find((b) => /fold|step|build|how/i.test(b.title)) || parsed[Math.floor(parsed.length / 2)];
@@ -143,24 +225,24 @@ export function buildThirtySecondPlan(
   return [
     {
       index: 0,
-      title: 'Hook (Problem)',
+      title: 'Hook (Surprise)',
       timeRange: '0:00-0:10',
       durationSec: 10,
-      prompt: `Vertical 9:16 warm sunlit tabletop close-up showing the opening problem of "${fallbackTitle}" in motion, hands in frame, golden morning window light, photorealistic, no text`,
+      prompt: `${framingLabel} ${style.samplePromptPrefix} — opening surprise/problem of "${fallbackTitle}" featuring ${style.characterCue} in lively motion`,
     },
     {
       index: 1,
       title: 'How-To Steps',
       timeRange: '0:10-0:20',
       durationSec: 10,
-      prompt: `Vertical 9:16 tight overhead shot showing hands carefully completing the step-by-step transformation for "${fallbackTitle}" on a wooden table, crisp tactile motion, golden side light highlighting folds and details, photorealistic, no text`,
+      prompt: `${framingLabel} ${style.samplePromptPrefix} — tight step-by-step transformation for "${fallbackTitle}" featuring ${style.characterCue} clearly demonstrating each move`,
     },
     {
       index: 2,
       title: 'Reveal & Payoff',
       timeRange: '0:20-0:30',
       durationSec: 10,
-      prompt: `Vertical 9:16 eye-level hero shot showing the finished "${fallbackTitle}" working steadily on a warm oak desk, subtle sunlit pull-back, cinematic editorial film look, no text`,
+      prompt: `${framingLabel} ${style.samplePromptPrefix} — heartwarming hero reveal of "${fallbackTitle}" working steadily with golden wonder glow and subtle pull-back`,
     },
   ];
 }

@@ -246,19 +246,19 @@ export function LaunchSetupView({
 
       {/* Brand preview banner */}
       <div className="bg-white border border-[#E7E2D8] rounded-xl overflow-hidden">
-        <div className="relative h-44 bg-[#F3EFE7] overflow-hidden">
+        <div className="relative h-52 sm:h-56 bg-[#F3EFE7] overflow-hidden">
           <img
             src={STUDIO_ASSETS.bannerStarter}
-            alt="Starter banner illustration for The child in me"
+            alt="The child in me playful 3D animated channel banner featuring a man cradling a glowing blue surprise egg"
             referrerPolicy="no-referrer"
-            className="w-full h-full object-cover"
+            className="w-full h-full object-cover object-center"
           />
-          <div className="absolute inset-0 flex items-center justify-center bg-[#FAF8F4]/35">
-            <div className="text-center px-4">
+          <div className="absolute inset-0 flex items-center bg-gradient-to-r from-[#FAF8F4]/90 via-[#FAF8F4]/55 to-transparent">
+            <div className="text-left pl-6 sm:pl-10 pr-4 max-w-md">
               <p className="font-display text-2xl sm:text-3xl font-semibold text-[#1F2421]">
                 The child in me
               </p>
-              <p className="text-xs sm:text-sm text-[#1F2421]/85 mt-1">
+              <p className="text-xs sm:text-sm text-[#1F2421]/85 mt-1.5 leading-relaxed">
                 {tagline || 'Stories, curiosity & everyday tech through wide-eyed wonder.'}
               </p>
             </div>

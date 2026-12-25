@@ -836,14 +836,32 @@ Check:
 
 app.post('/api/partner/script', async (req, res) => {
   try {
-    const { title, hook, pillar, format, notes } = req.body as {
+    const { title, hook, pillar, format, notes, visualStyle } = req.body as {
       title?: string;
       hook?: string;
       pillar?: string;
       format?: 'short' | 'long_form';
       notes?: string;
+      visualStyle?: string;
     };
     const isShort = format !== 'long_form';
+    const STYLE_MAP: Record<string, string> = {
+      animated_3d:
+        'Playful stylized 3D animated big-head mini-me look featuring the charming adult South Asian man with neat dark hair, thick dark rectangular glasses, charcoal-grey t-shirt, cuffed dark blue jeans, and brown canvas sneakers with white laces; joyful bouncy physics, wide-eyed wonder, warm golden sunlit lighting, colorful unbranded everyday environments, shallow depth of field, zero brand logos, zero text',
+      claymation:
+        'Cozy handcrafted stop-motion claymation look with soft modeling clay characters and subtle thumbprint textures, tactile miniature sets, warm golden window lighting, charming stepped stop-motion rhythm, shallow depth of field, zero text',
+      paper_diorama:
+        'Layered paper-cutout pop-up diorama aesthetic crafted from textured cream, pine green, honey amber, and sky-blue cardstock, warm directional sunlight casting crisp soft shadows between layers, charming animated storybook depth, zero text',
+      macro_miniature:
+        'Ultra-detailed macro miniature tilt-shift cinematography shrinking everyday objects into dramatic grand worlds, razor-thin shallow depth of field, warm golden-hour rim light, crisp micro-textures, wonder-filled camera sweeps, zero text',
+      painted_storybook:
+        'Warm hand-painted gouache and watercolor storybook illustration gently animated, soft cream paper grain, cozy golden morning wash, expressive brushstroke motion, timeless nostalgic picture-book charm, zero text',
+      tabletop_diagrams:
+        'Warm sunlit wooden kitchen table, vintage clothbound hardcover books, textured cream paper, cozy stoneware mug, hands clearly performing every step with subtle glowing honey-amber vector arrows and diagrams tracing how things work, zero text',
+      storybook_tabletop:
+        'Warm sunlit wooden kitchen table, vintage clothbound hardcover books, textured cream paper, cozy stoneware mug, hands clearly performing every step with subtle glowing honey-amber vector arrows and diagrams tracing how things work, zero text',
+    };
+    const styleDirective = STYLE_MAP[visualStyle || 'animated_3d'] || STYLE_MAP.animated_3d;
     const interaction = await ai.interactions.create({
       model: 'gemini-helium',
       system_instruction: CHANNEL_SYSTEM_CONTEXT,
@@ -851,12 +869,13 @@ app.post('/api/partner/script', async (req, res) => {
 Title: ${title || 'Untitled'}
 Opening Hook: ${hook || 'Generate a strong opening hook'}
 Pillar: ${pillar || 'stories_wonder'}
+Visual Style: ${styleDirective}
 Extra Creator Notes: ${notes || 'Keep tone warm, crisp, curious, and appealing to adults and kids alike.'}
 
 Return JSON with:
 - "scriptBody": Full spoken narration script with timestamps (e.g., [0:00-0:04] Hook...) ready to read into Text-to-Speech.
-- "storyboardSummary": Beat-by-beat visual shot list separated by " || ". Start with "GLOBAL VISUAL STYLE: ... || " then each beat formatted as "BEAT 1 [0:00-0:05] HOOK: ... AI Prompt: <self-contained action prompt showing the physical step, never skipping to the final result>" so each clip can be generated in sequence (keep every beat 3–15 seconds).
-- "suggestedVideoPrompt": One concise cinematic opening-beat prompt (under 60 words) for generating a hook clip with gemini-omni-1.2-flash.`,
+- "storyboardSummary": Beat-by-beat visual shot list separated by " || ". Start with "GLOBAL VISUAL STYLE: ${styleDirective}. || " then each beat formatted as "BEAT 1 [0:00-0:05] HOOK: ... AI Prompt: <self-contained action prompt in this exact visual style showing the physical step, never skipping to the final result>" so each clip can be generated in sequence (keep every beat 3–15 seconds).
+- "suggestedVideoPrompt": One concise cinematic opening-beat prompt (under 60 words) in this exact visual style for generating a hook clip with gemini-omni-1.2-flash.`,
       response_format: {
         type: 'text',
         mime_type: 'application/json',
@@ -873,6 +892,100 @@ Return JSON with:
       store: false,
     });
     res.json(safeParseJson(interaction.output_text, { scriptBody: '', storyboardSummary: '', suggestedVideoPrompt: '' }));
+  } catch (err) {
+    const formatted = formatGeminiError(err);
+    res.status(formatted.status).json({ error: formatted.message });
+  }
+});
+
+interface DialogueTurn {
+  speaker: 'Narrator' | 'Curious';
+  line: string;
+}
+
+async function generateInteractiveDialogue(params: {
+  title?: string;
+  scriptBody: string;
+  pillar?: string;
+  format?: 'short' | 'long_form';
+}): Promise<{ turns: DialogueTurn[]; formattedScript: string }> {
+  const isShort = params.format !== 'long_form';
+  const cleanSource = params.scriptBody.replace(/\[[^\]]*\]/g, '').trim().slice(0, 3200);
+  const interaction = await ai.interactions.create({
+    model: 'gemini-helium',
+    system_instruction: CHANNEL_SYSTEM_CONTEXT,
+    input: `Rewrite the following narration into a natural, lively, back-and-forth two-speaker conversation for "The child in me".
+Title: ${params.title || 'Untitled Wonder Video'}
+Pillar: ${params.pillar || 'stories_wonder'}
+Format: ${isShort ? 'YouTube Short (~40-55 seconds, 6 to 8 snappy turns)' : 'Long-Form segment (8 to 12 engaging turns)'}
+
+Original narration:
+${cleanSource}
+
+Guidelines:
+- "Narrator" is the warm, knowledgeable storyteller who shares the steps and wonder clearly.
+- "Curious" is an upbeat, relatable co-host who voices the exact questions adults and kids naturally think—jumping in briefly with playful curiosity, surprise, or follow-up questions (e.g., "Wait—how does a flat sheet hold a whole mug?", "No glue at all?", "Ooh, just like cardboard!").
+- Keep ALL facts and physical how-to steps from the original narration intact.
+- Make every line short, natural, spoken aloud—ready for Text-to-Speech. Avoid timestamps or stage directions in brackets. You may occasionally use subtle natural fillers like "|oh|" or "<gasp>" sparingly.`,
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema: {
+        type: 'object',
+        properties: {
+          turns: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                speaker: { type: 'string', enum: ['Narrator', 'Curious'] },
+                line: { type: 'string' },
+              },
+              required: ['speaker', 'line'],
+            },
+          },
+        },
+        required: ['turns'],
+      },
+    },
+    store: false,
+  });
+
+  const parsed = safeParseJson<{ turns?: Array<{ speaker?: string; line?: string }> }>(
+    interaction.output_text,
+    { turns: [] },
+  );
+  const turns: DialogueTurn[] = (parsed.turns || [])
+    .map((t): DialogueTurn => ({
+      speaker: t.speaker === 'Curious' ? 'Curious' : 'Narrator',
+      line: String(t.line || '').trim(),
+    }))
+    .filter((t) => t.line.length > 0)
+    .slice(0, 14);
+
+  if (turns.length === 0) {
+    turns.push({ speaker: 'Narrator', line: cleanSource });
+    turns.push({ speaker: 'Curious', line: 'Wait—that actually works with zero glue? I have to try that tonight!' });
+  }
+
+  const formattedScript = turns.map((t) => `${t.speaker}: ${t.line}`).join('\n');
+  return { turns, formattedScript };
+}
+
+app.post('/api/partner/dialogue', async (req, res) => {
+  try {
+    const { title, scriptBody, pillar, format } = req.body as {
+      title?: string;
+      scriptBody?: string;
+      pillar?: string;
+      format?: 'short' | 'long_form';
+    };
+    if (!scriptBody?.trim()) {
+      res.status(400).json({ error: 'Write or generate a script first before converting it to a conversation.' });
+      return;
+    }
+    const result = await generateInteractiveDialogue({ title, scriptBody, pillar, format });
+    res.json(result);
   } catch (err) {
     const formatted = formatGeminiError(err);
     res.status(formatted.status).json({ error: formatted.message });
@@ -1162,49 +1275,93 @@ app.post('/api/studio/video', async (req, res) => {
 
 app.post('/api/studio/voiceover', async (req, res) => {
   try {
-    const { text, voice, style, dualSpeaker, secondSpeakerText, secondVoice } = req.body as {
+    const {
+      text,
+      title,
+      pillar,
+      format,
+      voice,
+      style,
+      dualSpeaker,
+      secondSpeakerText,
+      secondVoice,
+      dialogueTurns,
+    } = req.body as {
       text?: string;
+      title?: string;
+      pillar?: string;
+      format?: 'short' | 'long_form';
       voice?: string;
       style?: string;
       dualSpeaker?: boolean;
       secondSpeakerText?: string;
       secondVoice?: string;
+      dialogueTurns?: DialogueTurn[];
     };
-    if (!text) {
+    if (!text?.trim() && (!Array.isArray(dialogueTurns) || dialogueTurns.length === 0)) {
       res.status(400).json({ error: 'Narration text is required.' });
       return;
     }
+
     const primaryVoice = voice || 'Kore';
-    const narratorStyle = style || 'Warm, curious, friendly storyteller speaking to adults and kids alike';
+    const fallbackSecondVoice = primaryVoice === 'Puck' ? 'Zephyr' : 'Puck';
+    const resolvedSecondVoice =
+      secondVoice && secondVoice !== primaryVoice ? secondVoice : fallbackSecondVoice;
+    const narratorStyle =
+      style || 'Warm, curious, friendly storyteller speaking to adults and kids alike';
+    const curiousStyle =
+      'Playful, warm, inquisitive co-host reacting genuinely and asking relatable questions';
 
     let interaction;
-    if (dualSpeaker && secondSpeakerText) {
+    let usedTurns: DialogueTurn[] | undefined;
+    let formattedScript: string | undefined;
+
+    if (dualSpeaker) {
+      if (Array.isArray(dialogueTurns) && dialogueTurns.length > 0) {
+        usedTurns = dialogueTurns
+          .map((t): DialogueTurn => ({
+            speaker: t.speaker === 'Curious' ? 'Curious' : 'Narrator',
+            line: String(t.line || '').trim(),
+          }))
+          .filter((t) => t.line.length > 0)
+          .slice(0, 14);
+        formattedScript = usedTurns.map((t) => `${t.speaker}: ${t.line}`).join('\n');
+      } else if (secondSpeakerText?.trim()) {
+        usedTurns = [
+          { speaker: 'Narrator', line: String(text || '').trim() },
+          { speaker: 'Curious', line: secondSpeakerText.trim() },
+        ];
+        formattedScript = usedTurns.map((t) => `${t.speaker}: ${t.line}`).join('\n');
+      } else {
+        const auto = await generateInteractiveDialogue({
+          title,
+          scriptBody: String(text || ''),
+          pillar,
+          format,
+        });
+        usedTurns = auto.turns;
+        formattedScript = auto.formattedScript;
+      }
+
       interaction = await audioAi.interactions.create({
         model: 'gemini-3.8-flash-tts',
-        input: [
-          {
-            type: 'text',
-            text: `Narrator: ${text}`,
-            annotations: [{ type: 'speech_metadata', speaker: 'Narrator', style: narratorStyle }],
-          },
-          {
-            type: 'text',
-            text: `Curious Voice: ${secondSpeakerText}`,
-            annotations: [
-              {
-                type: 'speech_metadata',
-                speaker: 'Curious Voice',
-                style: 'Bright, inquisitive, warm conversational partner',
-              },
-            ],
-          },
-        ],
+        input: usedTurns.map((turn) => ({
+          type: 'text',
+          text: `${turn.speaker}: ${turn.line}`,
+          annotations: [
+            {
+              type: 'speech_metadata',
+              speaker: turn.speaker,
+              style: turn.speaker === 'Curious' ? curiousStyle : narratorStyle,
+            },
+          ],
+        })),
         response_format: { type: 'audio' },
         generation_config: {
           speech_config: {
             speakers: [
               { speaker: 'Narrator', voice: primaryVoice },
-              { speaker: 'Curious Voice', voice: secondVoice || 'Puck' },
+              { speaker: 'Curious', voice: resolvedSecondVoice },
             ],
           },
         },
@@ -1216,7 +1373,7 @@ app.post('/api/studio/voiceover', async (req, res) => {
         input: [
           {
             type: 'text',
-            text,
+            text: String(text || '').trim(),
             annotations: [{ type: 'speech_metadata', style: narratorStyle }],
           },
         ],
@@ -1234,7 +1391,118 @@ app.post('/api/studio/voiceover', async (req, res) => {
     }
     const wavBuffer = Buffer.from(audio.data, 'base64');
     const saved = saveMediaBuffer(wavBuffer, audio.mime_type || 'audio/wav');
-    res.json(saved);
+    res.json({
+      ...saved,
+      dialogueTurns: usedTurns,
+      formattedScript,
+    });
+  } catch (err) {
+    const formatted = formatGeminiError(err);
+    res.status(formatted.status).json({ error: formatted.message });
+  }
+});
+
+app.post('/api/partner/music-suggest', async (req, res) => {
+  try {
+    const { title, pillar, format, visualStyle, scriptBody, dualSpeaker } = req.body as {
+      title?: string;
+      pillar?: string;
+      format?: 'short' | 'long_form';
+      visualStyle?: string;
+      scriptBody?: string;
+      dualSpeaker?: boolean;
+    };
+    const snippet = (scriptBody || '').replace(/\[[^\]]*\]/g, '').trim().slice(0, 1400);
+    const interaction = await ai.interactions.create({
+      model: 'gemini-helium',
+      system_instruction: CHANNEL_SYSTEM_CONTEXT,
+      input: `You are the creative music director for the YouTube channel "The child in me".
+Suggest the best background music mood and 2 fresh, specific, royalty-free-style instrumental soundtrack ideas tailored to this episode.
+
+Title: ${title || 'Untitled Wonder Video'}
+Content Pillar: ${pillar || 'stories_wonder'}
+Format: ${format === 'long_form' ? 'Long-form (~3-6 min, looped smoothly)' : 'YouTube Short (~40-60s, looped smoothly)'}
+Visual Style: ${visualStyle || 'animated_3d'}
+Voiceover Mode: ${dualSpeaker ? 'Two-speaker playful conversation' : 'Single warm narrator'}
+Script excerpt:
+${snippet || '(Draft has no script yet — base suggestions on title, pillar, and visual style.)'}
+
+Available preset IDs (pick the single best match for recommendedPresetId):
+sunlit_storybook, paper_workshop, tinkering_spark, curious_kitchen, golden_lofi, minime_adventure, pocket_synth_joy, night_sky_wonder
+
+Return strict JSON matching the schema. Keep every prompt strictly instrumental, friendly, uncluttered under voiceover, and loopable.`,
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            recommendedPresetId: {
+              type: 'string',
+              enum: [
+                'sunlit_storybook',
+                'paper_workshop',
+                'tinkering_spark',
+                'curious_kitchen',
+                'golden_lofi',
+                'minime_adventure',
+                'pocket_synth_joy',
+                'night_sky_wonder',
+              ],
+            },
+            directorNote: { type: 'string' },
+            suggestions: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  label: { type: 'string' },
+                  vibe: { type: 'string' },
+                  bpm: { type: 'string' },
+                  whyItWorks: { type: 'string' },
+                  ytSearch: { type: 'string' },
+                  prompt: { type: 'string' },
+                },
+                required: ['label', 'vibe', 'bpm', 'whyItWorks', 'ytSearch', 'prompt'],
+              },
+            },
+          },
+          required: ['recommendedPresetId', 'directorNote', 'suggestions'],
+        },
+      },
+      store: false,
+    });
+
+    const parsed = safeParseJson<{
+      recommendedPresetId?: string;
+      directorNote?: string;
+      suggestions?: Array<{
+        label?: string;
+        vibe?: string;
+        bpm?: string;
+        whyItWorks?: string;
+        ytSearch?: string;
+        prompt?: string;
+      }>;
+    }>(interaction.output_text, {});
+
+    const cleanSuggestions = (parsed.suggestions || [])
+      .map((s) => ({
+        label: String(s.label || '').trim(),
+        vibe: String(s.vibe || '').trim(),
+        bpm: String(s.bpm || '').trim(),
+        whyItWorks: String(s.whyItWorks || '').trim(),
+        ytSearch: String(s.ytSearch || '').trim(),
+        prompt: String(s.prompt || '').trim(),
+      }))
+      .filter((s) => s.label && s.prompt)
+      .slice(0, 3);
+
+    res.json({
+      recommendedPresetId: parsed.recommendedPresetId || 'sunlit_storybook',
+      directorNote: String(parsed.directorNote || '').trim(),
+      suggestions: cleanSuggestions,
+    });
   } catch (err) {
     const formatted = formatGeminiError(err);
     res.status(formatted.status).json({ error: formatted.message });
@@ -1244,13 +1512,14 @@ app.post('/api/studio/voiceover', async (req, res) => {
 app.post('/api/studio/music', async (req, res) => {
   try {
     const { prompt } = req.body as { prompt?: string };
-    if (!prompt) {
+    if (!prompt?.trim()) {
       res.status(400).json({ error: 'Please describe the mood for your background music loop.' });
       return;
     }
+    const cleanPrompt = prompt.trim().slice(0, 600);
     const interaction = await mediaBetaAi.interactions.create({
       model: 'lyria-3-clip-preview',
-      input: `Instrumental background music loop, warm, friendly, uncluttered under voiceover: ${prompt}`,
+      input: `Instrumental background music loop for a friendly YouTube video, no vocals, seamless loopable ending, uncluttered midrange space under narration: ${cleanPrompt}`,
       store: false,
     });
     const audio = interaction.output_audio;
@@ -1268,15 +1537,27 @@ app.post('/api/studio/music', async (req, res) => {
 
 app.post('/api/studio/assemble', async (req, res) => {
   try {
-    const { videoAssetId, clipAssetIds, voiceAssetId, musicAssetId, musicVolume, format } =
-      req.body as {
-        videoAssetId?: string;
-        clipAssetIds?: string[];
-        voiceAssetId?: string;
-        musicAssetId?: string;
-        musicVolume?: number;
-        format?: 'short' | 'long_form';
-      };
+    const {
+      videoAssetId,
+      clipAssetIds,
+      voiceAssetId,
+      musicAssetId,
+      musicVolume,
+      format,
+      pillar,
+      includeEggIntro,
+      includeEggOutro,
+    } = req.body as {
+      videoAssetId?: string;
+      clipAssetIds?: string[];
+      voiceAssetId?: string;
+      musicAssetId?: string;
+      musicVolume?: number;
+      format?: 'short' | 'long_form';
+      pillar?: string;
+      includeEggIntro?: boolean;
+      includeEggOutro?: boolean;
+    };
     const hasClips = Array.isArray(clipAssetIds) && clipAssetIds.length > 0;
     if (!videoAssetId && !hasClips) {
       res.status(400).json({ error: 'Generate at least one video clip before assembling your final video.' });
@@ -1289,6 +1570,9 @@ app.post('/api/studio/assemble', async (req, res) => {
       musicAssetId,
       musicVolume,
       format,
+      pillar,
+      includeEggIntro,
+      includeEggOutro,
     });
     res.json(result);
   } catch (err) {
@@ -1296,6 +1580,41 @@ app.post('/api/studio/assemble', async (req, res) => {
     res.status(400).json({ error: message });
   }
 });
+
+app.post(
+  '/api/media/upload',
+  express.raw({
+    type: [
+      'video/mp4',
+      'video/webm',
+      'video/quicktime',
+      'audio/wav',
+      'audio/x-wav',
+      'audio/mpeg',
+      'audio/mp3',
+      'audio/mp4',
+      'audio/x-m4a',
+      'image/png',
+      'image/jpeg',
+      'image/webp',
+    ],
+    limit: '150mb',
+  }),
+  (req, res) => {
+    const contentType = String(req.headers['content-type'] || '')
+      .split(';')[0]
+      .trim()
+      .toLowerCase();
+    if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+      res.status(400).json({
+        error: 'No media file received or unsupported file format. Try MP4, MOV, WebM, WAV, or MP3.',
+      });
+      return;
+    }
+    const saved = saveMediaBuffer(req.body, contentType || 'video/mp4');
+    res.json(saved);
+  },
+);
 
 // Serve & download generated media assets safely
 app.get('/api/media/:id', (req, res) => {

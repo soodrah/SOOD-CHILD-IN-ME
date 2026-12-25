@@ -38,6 +38,12 @@ export interface AssembleVideoOptions {
   musicAssetId?: string;
   musicVolume?: number;
   format?: 'short' | 'long_form';
+  /** Pillar ID used to pick the matching Series Badge egg-pop motif clip. */
+  pillar?: string;
+  /** Prepend the signature 2-second egg-pop animated motif with sparkle chime. */
+  includeEggIntro?: boolean;
+  /** Append the signature 2-second egg-pop animated motif with sparkle chime. */
+  includeEggOutro?: boolean;
 }
 
 export interface AssembleVideoResult extends StoredMediaMeta {
@@ -45,6 +51,8 @@ export interface AssembleVideoResult extends StoredMediaMeta {
   clipCount: number;
   includedVoice: boolean;
   includedMusic: boolean;
+  includedIntro: boolean;
+  includedOutro: boolean;
 }
 
 /**
@@ -114,23 +122,49 @@ export async function assembleFinalVideo(
   let nextIdx = 0;
 
   if (isMultiClip) {
+    // Build a continuous moving sequence so the video NEVER freezes on a static last frame
+    let activeClips = clipInfos.map((info, idx) => ({ info, dur: clipDurations[idx] }));
+    let sequenceDuration = totalClipsDuration;
+    let speedFactor = 1.0;
+
+    if (sequenceDuration < targetDuration - 0.1 && sequenceDuration > 0) {
+      const directRatio = targetDuration / sequenceDuration;
+      if (directRatio <= 1.28) {
+        // Gentle, natural motion pacing (no freeze frame!)
+        speedFactor = directRatio;
+      } else {
+        // Replay clips cleanly in reverse-middle/highlight cycle (never repeat the same clip twice back-to-back)
+        const pool = clipInfos.length > 1
+          ? [...clipInfos.map((info, idx) => ({ info, dur: clipDurations[idx] })).slice(0, -1).reverse(), { info: clipInfos[clipInfos.length - 1], dur: clipDurations[clipInfos.length - 1] }]
+          : [{ info: clipInfos[0], dur: clipDurations[0] }];
+        let cycleIdx = 0;
+        let safety = 0;
+        while (sequenceDuration < targetDuration - 0.1 && safety < 16) {
+          const next = pool[cycleIdx % pool.length];
+          activeClips.push(next);
+          sequenceDuration += next.dur;
+          cycleIdx++;
+          safety++;
+        }
+        // If we are still slightly short after safety cap, gently pace-match the remainder
+        if (sequenceDuration < targetDuration - 0.1) {
+          speedFactor = Math.min(1.35, targetDuration / sequenceDuration);
+        }
+      }
+    }
+
     const concatInputs: string[] = [];
-    for (let i = 0; i < clipInfos.length; i++) {
-      args.push('-i', clipInfos[i].filePath);
+    for (let i = 0; i < activeClips.length; i++) {
+      args.push('-i', activeClips[i].info.filePath);
       const inputIdx = nextIdx++;
+      const ptsFilter =
+        Math.abs(speedFactor - 1.0) > 0.01 ? `setpts=${speedFactor.toFixed(4)}*PTS,` : '';
       filterParts.push(
-        `[${inputIdx}:v]scale=${targetW}:${targetH}:force_original_aspect_ratio=increase,crop=${targetW}:${targetH},setsar=1,fps=30,format=yuv420p[v${i}]`,
+        `[${inputIdx}:v]${ptsFilter}scale=${targetW}:${targetH}:force_original_aspect_ratio=increase,crop=${targetW}:${targetH},setsar=1,fps=30,format=yuv420p[v${i}]`,
       );
       concatInputs.push(`[v${i}]`);
     }
-    const padTail = Math.max(0, targetDuration - totalClipsDuration + 0.5);
-    if (padTail > 0.05) {
-      filterParts.push(
-        `${concatInputs.join('')}concat=n=${clipInfos.length}:v=1:a=0,tpad=stop_mode=clone:stop_duration=${padTail.toFixed(2)}[vout]`,
-      );
-    } else {
-      filterParts.push(`${concatInputs.join('')}concat=n=${clipInfos.length}:v=1:a=0[vout]`);
-    }
+    filterParts.push(`${concatInputs.join('')}concat=n=${activeClips.length}:v=1:a=0[vout]`);
   } else {
     args.push('-stream_loop', '-1', '-i', clipInfos[0].filePath);
     const inputIdx = nextIdx++;
@@ -153,21 +187,21 @@ export async function assembleFinalVideo(
 
   if (voiceIdx !== -1 && musicIdx !== -1) {
     filterParts.push(
-      `[${voiceIdx}:a]aresample=48000,aformat=channel_layouts=stereo,apad=pad_dur=0.6,volume=1.0[va]`,
+      `[${voiceIdx}:a]aresample=48000,aformat=channel_layouts=stereo,apad=whole_dur=${durationStr},atrim=0:${durationStr},asetpts=PTS-STARTPTS,volume=1.0[va]`,
     );
     filterParts.push(
-      `[${musicIdx}:a]aresample=48000,aformat=channel_layouts=stereo,volume=${safeMusicVol.toFixed(3)},afade=t=in:st=0:d=0.6,afade=t=out:st=${fadeOutStart}:d=2.0[ma]`,
+      `[${musicIdx}:a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:${durationStr},asetpts=PTS-STARTPTS,volume=${safeMusicVol.toFixed(3)},afade=t=in:st=0:d=0.6,afade=t=out:st=${fadeOutStart}:d=2.0[ma]`,
     );
     filterParts.push(
       `[va][ma]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]`,
     );
   } else if (voiceIdx !== -1) {
     filterParts.push(
-      `[${voiceIdx}:a]aresample=48000,aformat=channel_layouts=stereo,apad=pad_dur=0.6,volume=1.0[aout]`,
+      `[${voiceIdx}:a]aresample=48000,aformat=channel_layouts=stereo,apad=whole_dur=${durationStr},atrim=0:${durationStr},asetpts=PTS-STARTPTS,volume=1.0[aout]`,
     );
   } else {
     filterParts.push(
-      `[${musicIdx}:a]aresample=48000,aformat=channel_layouts=stereo,volume=${Math.max(safeMusicVol, 0.35).toFixed(3)},afade=t=in:st=0:d=0.6,afade=t=out:st=${fadeOutStart}:d=2.0[aout]`,
+      `[${musicIdx}:a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:${durationStr},asetpts=PTS-STARTPTS,volume=${Math.max(safeMusicVol, 0.35).toFixed(3)},afade=t=in:st=0:d=0.6,afade=t=out:st=${fadeOutStart}:d=2.0[aout]`,
     );
   }
 
@@ -201,22 +235,132 @@ export async function assembleFinalVideo(
     tempOut,
   );
 
+  const ALLOWED_PILLARS = new Set([
+    'stories_wonder',
+    'tech_wonder',
+    'crafts_curiosity',
+    'family_learning',
+  ]);
+  const orientTag = isShort ? '9x16' : '16x9';
+  const safePillar = options.pillar && ALLOWED_PILLARS.has(options.pillar) ? options.pillar : '';
+  const pillarMotifPath = safePillar
+    ? path.resolve(
+        process.cwd(),
+        'public',
+        'assets',
+        'studio',
+        `egg_motif_${safePillar}_${orientTag}.mp4`,
+      )
+    : '';
+  const defaultMotifPath = path.resolve(
+    process.cwd(),
+    'public',
+    'assets',
+    'studio',
+    `egg_motif_intro_${orientTag}.mp4`,
+  );
+  const motifPath =
+    pillarMotifPath && fs.existsSync(pillarMotifPath) ? pillarMotifPath : defaultMotifPath;
+  const useIntro = Boolean(options.includeEggIntro && fs.existsSync(motifPath));
+  const useOutro = Boolean(options.includeEggOutro && fs.existsSync(motifPath));
+  const tempFinal = path.join(
+    os.tmpdir(),
+    `studio-final-wrapped-${crypto.randomUUID().replace(/-/g, '')}.mp4`,
+  );
+
   try {
     await execFileAsync('ffmpeg', args, { timeout: 240_000, maxBuffer: 10 * 1024 * 1024 });
-    const outBuffer = fs.readFileSync(tempOut);
+
+    let finalPath = tempOut;
+    let finalDuration = targetDuration;
+
+    if (useIntro || useOutro) {
+      const concatArgs: string[] = ['-y'];
+      const segments: string[] = [];
+      let segIdx = 0;
+
+      if (useIntro) {
+        concatArgs.push('-i', motifPath);
+        segments.push(`[${segIdx}:v][${segIdx}:a]`);
+        segIdx++;
+        finalDuration += 2;
+      }
+
+      concatArgs.push('-i', tempOut);
+      segments.push(`[${segIdx}:v][${segIdx}:a]`);
+      segIdx++;
+
+      if (useOutro) {
+        concatArgs.push('-i', motifPath);
+        segments.push(`[${segIdx}:v][${segIdx}:a]`);
+        segIdx++;
+        finalDuration += 2;
+      }
+
+      const normParts: string[] = [];
+      const joinedPairs: string[] = [];
+      for (let i = 0; i < segIdx; i++) {
+        normParts.push(
+          `[${i}:v]scale=${targetW}:${targetH}:force_original_aspect_ratio=increase,crop=${targetW}:${targetH},setsar=1,fps=30,format=yuv420p[cv${i}]`,
+          `[${i}:a]aresample=48000,aformat=channel_layouts=stereo[ca${i}]`,
+        );
+        joinedPairs.push(`[cv${i}][ca${i}]`);
+      }
+      normParts.push(`${joinedPairs.join('')}concat=n=${segIdx}:v=1:a=1[fv][fa]`);
+
+      concatArgs.push(
+        '-filter_complex',
+        normParts.join(';'),
+        '-map',
+        '[fv]',
+        '-map',
+        '[fa]',
+        '-c:v',
+        'libx264',
+        '-preset',
+        'veryfast',
+        '-crf',
+        '23',
+        '-pix_fmt',
+        'yuv420p',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '192k',
+        '-ar',
+        '48000',
+        '-ac',
+        '2',
+        '-movflags',
+        '+faststart',
+        tempFinal,
+      );
+
+      await execFileAsync('ffmpeg', concatArgs, {
+        timeout: 240_000,
+        maxBuffer: 10 * 1024 * 1024,
+      });
+      finalPath = tempFinal;
+    }
+
+    const outBuffer = fs.readFileSync(finalPath);
     const saved = saveMediaBuffer(outBuffer, 'video/mp4');
     return {
       ...saved,
-      durationSec: Math.round(targetDuration),
+      durationSec: Math.round(finalDuration),
       clipCount: clipInfos.length,
       includedVoice: Boolean(voiceInfo),
       includedMusic: Boolean(musicInfo),
+      includedIntro: useIntro,
+      includedOutro: useOutro,
     };
   } finally {
-    try {
-      if (fs.existsSync(tempOut)) fs.unlinkSync(tempOut);
-    } catch {
-      // ignore temp cleanup failure
+    for (const p of [tempOut, tempFinal]) {
+      try {
+        if (fs.existsSync(p)) fs.unlinkSync(p);
+      } catch {
+        // ignore temp cleanup failure
+      }
     }
   }
 }

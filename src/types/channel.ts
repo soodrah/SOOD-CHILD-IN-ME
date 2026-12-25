@@ -43,6 +43,11 @@ export interface PillarMeta {
   description: string;
   color: string;
   surfaceTint: string;
+  badgeProp: string;
+  badgeImageUrl: string;
+  motifVerticalUrl: string;
+  motifLandscapeUrl: string;
+  chimeKey: string;
 }
 
 export const PILLARS: PillarMeta[] = [
@@ -55,6 +60,11 @@ export const PILLARS: PillarMeta[] = [
       'Heartfelt fables and nostalgic reflections with warmth for kids and quiet depth for adults.',
     color: '#1F4E46',
     surfaceTint: '#EAF1EF',
+    badgeProp: 'Open Storybook',
+    badgeImageUrl: '/src/assets/images/egg_badge_stories_1798213779554.jpg',
+    motifVerticalUrl: '/assets/studio/egg_motif_stories_wonder_9x16.mp4',
+    motifLandscapeUrl: '/assets/studio/egg_motif_stories_wonder_16x9.mp4',
+    chimeKey: 'Warm C chime',
   },
   {
     id: 'tech_wonder',
@@ -65,6 +75,11 @@ export const PILLARS: PillarMeta[] = [
       'Everyday technology, cool inventions, and AI explained through wide-eyed curiosity instead of dry jargon.',
     color: '#355C7D',
     surfaceTint: '#EBF0F5',
+    badgeProp: 'Glowing Lightbulb',
+    badgeImageUrl: '/src/assets/images/egg_badge_tech_1798213780578.jpg',
+    motifVerticalUrl: '/assets/studio/egg_motif_tech_wonder_9x16.mp4',
+    motifLandscapeUrl: '/assets/studio/egg_motif_tech_wonder_16x9.mp4',
+    chimeKey: 'Bright F chime',
   },
   {
     id: 'crafts_curiosity',
@@ -75,6 +90,11 @@ export const PILLARS: PillarMeta[] = [
       'Simple tactile projects, visual mini-experiments, and playful creative hobbies anyone can try.',
     color: '#B4690E',
     surfaceTint: '#F8EFE3',
+    badgeProp: 'Paper Airplane',
+    badgeImageUrl: '/src/assets/images/egg_badge_crafts_1798213780893.jpg',
+    motifVerticalUrl: '/assets/studio/egg_motif_crafts_curiosity_9x16.mp4',
+    motifLandscapeUrl: '/assets/studio/egg_motif_crafts_curiosity_16x9.mp4',
+    chimeKey: 'Airy G chime',
   },
   {
     id: 'family_learning',
@@ -85,6 +105,11 @@ export const PILLARS: PillarMeta[] = [
       'Fun facts, everyday mysteries, and shared-watch mini-lessons designed for all ages together.',
     color: '#2E6F40',
     surfaceTint: '#EBF3ED',
+    badgeProp: 'Magnifying Glass',
+    badgeImageUrl: '/src/assets/images/egg_badge_learning_1798213782142.jpg',
+    motifVerticalUrl: '/assets/studio/egg_motif_family_learning_9x16.mp4',
+    motifLandscapeUrl: '/assets/studio/egg_motif_family_learning_16x9.mp4',
+    chimeKey: 'Curious D chime',
   },
 ];
 
@@ -110,14 +135,124 @@ export const LENS_FIT_LABELS: Record<LensFit, string> = {
   off_brand: 'Too narrow / off-brand',
 };
 
-// Bundled warm sunlit storybook starter images from generate_image
+export type VideoStyleId =
+  | 'animated_3d'
+  | 'claymation'
+  | 'paper_diorama'
+  | 'macro_miniature'
+  | 'painted_storybook'
+  | 'tabletop_diagrams';
+
+export interface VideoStylePreset {
+  id: VideoStyleId;
+  label: string;
+  shortLabel: string;
+  description: string;
+  globalStyle: string;
+  characterCue: string;
+  samplePromptPrefix: string;
+  styleTag: string;
+}
+
+export const VIDEO_STYLES: Record<VideoStyleId, VideoStylePreset> = {
+  animated_3d: {
+    id: 'animated_3d',
+    label: 'Big-Head 3D Mini-Me',
+    shortLabel: '3D Mini-Me',
+    description: 'Playful big-head 3D animated host full of childlike wonder.',
+    globalStyle:
+      'Playful stylized 3D animated big-head mini-me look featuring the charming adult South Asian man with neat dark hair, thick dark rectangular glasses, charcoal-grey crew-neck t-shirt, cuffed dark blue jeans, and brown canvas sneakers with white laces; joyful bouncy physics, wide-eyed wonder, warm golden sunlit lighting, colorful unbranded everyday environments, shallow depth of field, zero brand logos, zero text',
+    characterCue:
+      'the charming big-head 3D mini-me adult man (dark hair, thick rectangular glasses, charcoal t-shirt, dark blue jeans, brown sneakers)',
+    samplePromptPrefix:
+      'Stylized 3D animated big-head mini-me cinematic shot, warm golden sunlight, shallow depth of field, playful expressive motion, colorful unbranded background, zero text',
+    styleTag: '3d',
+  },
+  claymation: {
+    id: 'claymation',
+    label: 'Cozy Claymation',
+    shortLabel: 'Claymation',
+    description: 'Handmade stop-motion clay characters with warm studio charm.',
+    globalStyle:
+      'Cozy handcrafted stop-motion claymation look with subtle thumbprint textures on soft modeling clay characters and props, miniature tactile sets, warm golden window lighting, charming slightly stepped stop-motion frame feel, soft shallow depth of field, nostalgic handmade warmth, zero text',
+    characterCue:
+      'a charming handcrafted clay figurine of a smiling bespectacled curious adult in a charcoal clay shirt',
+    samplePromptPrefix:
+      'Cozy handcrafted stop-motion claymation shot, soft modeling clay with subtle fingerprint texture, warm miniature lighting, shallow depth of field, charming playful motion, zero text',
+    styleTag: 'clay',
+  },
+  paper_diorama: {
+    id: 'paper_diorama',
+    label: 'Paper-Cutout Diorama',
+    shortLabel: 'Paper Diorama',
+    description: 'Layered pop-up storybook paper scenes with crisp warm shadows.',
+    globalStyle:
+      'Layered paper-cutout pop-up diorama aesthetic crafted from textured cream, pine green, honey amber, and sky-blue cardstock, crisp stacked paper depth with gentle warm directional sunlight casting soft drop shadows between layers, charming animated storybook motion, zero text',
+    characterCue:
+      'layered paper-cutout figures and crisp geometric paper props moving smoothly inside a warm shadow-box stage',
+    samplePromptPrefix:
+      'Layered paper-cutout pop-up diorama animation, textured cardstock craft layers, warm side sunlight casting crisp soft shadows, playful storybook motion, zero text',
+    styleTag: 'paper',
+  },
+  macro_miniature: {
+    id: 'macro_miniature',
+    label: 'Macro Miniature',
+    shortLabel: 'Tilt-Shift',
+    description: 'Everyday objects filmed like dramatic tiny movie sets.',
+    globalStyle:
+      'Ultra-detailed macro miniature tilt-shift cinematography making ordinary household objects look like dramatic grand worlds, razor-thin shallow depth of field, warm golden-hour rim light, crisp tactile micro-textures, wonder-filled camera sweeps, zero text',
+    characterCue:
+      'tiny miniature scale storytelling focusing dramatically on everyday objects in motion',
+    samplePromptPrefix:
+      'Macro miniature tilt-shift cinematic shot, razor-thin shallow depth of field, golden-hour rim light, tiny dramatic world feel, ultra-crisp micro-textures, zero text',
+    styleTag: 'macro',
+  },
+  painted_storybook: {
+    id: 'painted_storybook',
+    label: 'Painted Storybook',
+    shortLabel: 'Storybook Art',
+    description: 'Soft animated gouache and watercolor warmth for tales.',
+    globalStyle:
+      'Warm hand-painted gouache and watercolor storybook illustration brought gently to life, visible soft paper grain, cozy golden morning wash, gentle expressive brushstroke animation, timeless nostalgic picture-book charm appealing to adults and kids alike, zero text',
+    characterCue:
+      'warm hand-painted watercolor characters with soft expressive motion on textured cream paper',
+    samplePromptPrefix:
+      'Animated hand-painted gouache and watercolor storybook scene, textured cream paper grain, cozy golden morning palette, gentle magical motion, zero text',
+    styleTag: 'watercolor',
+  },
+  tabletop_diagrams: {
+    id: 'tabletop_diagrams',
+    label: 'Tabletop Hands + Diagrams',
+    shortLabel: 'Hands + Lines',
+    description: 'Real sunlit tabletop builds enhanced with glowing vector lines.',
+    globalStyle:
+      'Warm sunlit wooden kitchen table, vintage clothbound hardcover books, textured cream paper, cozy stoneware mug, shallow depth of field, golden morning light, hands clearly performing every step with subtle glowing honey-amber vector arrows and diagrams tracing how things work, subtle crisp ASMR feel, zero text',
+    characterCue:
+      'real hands clearly performing every tactile step accompanied by clean glowing amber geometric force lines',
+    samplePromptPrefix:
+      'Warm sunlit tabletop shot with hands performing the step, delicate glowing amber vector diagrams tracing the motion, golden morning window light, photorealistic editorial look, zero text',
+    styleTag: 'tabletop',
+  },
+};
+
+export const VIDEO_STYLE_LIST: VideoStylePreset[] = Object.values(VIDEO_STYLES);
+
+// Bundled warm sunlit storybook & playful 3D wonder assets from generate_image
 export const STUDIO_ASSETS = {
   heroDesk: '/src/assets/images/studio_hero_desk_1797702973954.jpg',
-  bannerStarter: '/src/assets/images/channel_banner_starter_1797702973453.jpg',
-  avatarStarter: '/src/assets/images/channel_avatar_starter_1797702974236.jpg',
+  bannerStarter: '/src/assets/images/channel_banner_minime_egg_1798213155236.jpg',
+  avatarStarter: '/src/assets/images/channel_avatar_egg_wonder_1798213155880.jpg',
   thumbnailWonder: '/src/assets/images/studio_thumbnail_wonder_1797702973285.jpg',
   paperBridgeThumb: '/src/assets/images/paper_bridge_thumb_16x9_v2_1798210704925.jpg',
   paperBridgeCover: '/src/assets/images/paper_bridge_cover_9x16_1798210685694.jpg',
+  eggIntroVertical: '/assets/studio/egg_motif_intro_9x16.mp4',
+  eggIntroLandscape: '/assets/studio/egg_motif_intro_16x9.mp4',
+  eggClosedVertical: '/src/assets/images/egg_motif_closed_9x16_1798213156180.jpg',
+  eggOpenVertical: '/src/assets/images/egg_motif_open_9x16_1798213156846.jpg',
+  eggClosedLandscape: '/src/assets/images/egg_motif_closed_16x9_1798213158630.jpg',
+  eggOpenLandscape: '/src/assets/images/egg_motif_open_16x9_1798213157364.jpg',
+  eggBuddyPortrait: '/src/assets/images/egg_buddy_portrait_1798218479425.jpg',
+  channelDuoPortrait: '/src/assets/images/channel_duo_portrait_1798218479531.jpg',
 };
 
 // Real YouTube Partner Program thresholds (checked Dec 2026)
