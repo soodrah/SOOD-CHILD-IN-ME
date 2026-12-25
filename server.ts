@@ -194,6 +194,7 @@ async function getYouTubeTokenOr401(
 }
 
 app.get('/api/youtube/channel', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
   const token = await getYouTubeTokenOr401(req, res);
   if (!token) return;
   try {
@@ -258,6 +259,7 @@ app.get('/api/youtube/channel', async (req, res) => {
 });
 
 app.get('/api/youtube/videos', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
   const token = await getYouTubeTokenOr401(req, res);
   if (!token) return;
   try {
@@ -334,6 +336,7 @@ app.get('/api/youtube/videos', async (req, res) => {
 });
 
 app.get('/api/youtube/analytics', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
   const token = await getYouTubeTokenOr401(req, res);
   if (!token) return;
   try {
@@ -667,6 +670,119 @@ app.post('/api/youtube/description', async (req, res) => {
   } catch (err) {
     res.status(500).json({
       error: err instanceof Error ? err.message : 'Channel bio update failed.',
+    });
+  }
+});
+
+app.post('/api/youtube/videos/update', async (req, res) => {
+  if (!requireOrigin(req, res)) return;
+  const token = await getYouTubeTokenOr401(req, res);
+  if (!token) return;
+  try {
+    const { videoId, title, description, tags, madeForKids } = req.body as {
+      videoId?: string;
+      title?: string;
+      description?: string;
+      tags?: string[];
+      madeForKids?: boolean;
+    };
+    const cleanId = String(videoId || '').trim();
+    const cleanTitle = String(title || '').trim().slice(0, 100);
+    if (!cleanId || !cleanTitle) {
+      res.status(400).json({ error: 'Select a YouTube video and provide a title.' });
+      return;
+    }
+
+    const existingResp = await fetch(
+      `https://www.googleapis.com/youtube/v3/videos?part=snippet,status&id=${encodeURIComponent(cleanId)}`,
+      { headers: { Authorization: `Bearer ${token}` } },
+    );
+    const existingJson = (await existingResp.json()) as {
+      items?: Array<{
+        id: string;
+        snippet?: Record<string, unknown>;
+        status?: Record<string, unknown>;
+      }>;
+      error?: { message?: string };
+    };
+    const video = existingJson.items?.[0];
+    if (!existingResp.ok || !video) {
+      res.status(existingResp.ok ? 404 : existingResp.status).json({
+        error:
+          existingJson.error?.message ||
+          'Could not find that video on your connected YouTube channel.',
+      });
+      return;
+    }
+
+    const cleanTags = Array.isArray(tags)
+      ? tags
+          .map((t) => String(t).replace(/^#+/, '').trim())
+          .filter(Boolean)
+          .slice(0, 30)
+      : undefined;
+
+    const existingSnippet = video.snippet || {};
+    const nextSnippet: Record<string, unknown> = {
+      title: cleanTitle,
+      description: String(description ?? existingSnippet['description'] ?? '').slice(0, 5000),
+      categoryId: String(existingSnippet['categoryId'] || '24'),
+      ...(cleanTags !== undefined
+        ? { tags: cleanTags }
+        : existingSnippet['tags']
+          ? { tags: existingSnippet['tags'] }
+          : {}),
+      ...(existingSnippet['defaultLanguage']
+        ? { defaultLanguage: existingSnippet['defaultLanguage'] }
+        : {}),
+      ...(existingSnippet['defaultAudioLanguage']
+        ? { defaultAudioLanguage: existingSnippet['defaultAudioLanguage'] }
+        : {}),
+    };
+
+    const existingStatus = video.status || {};
+    const nextStatus: Record<string, unknown> = {
+      privacyStatus: String(existingStatus['privacyStatus'] || 'private'),
+      ...(existingStatus['publishAt'] ? { publishAt: existingStatus['publishAt'] } : {}),
+      ...(existingStatus['license'] ? { license: existingStatus['license'] } : {}),
+      ...(typeof existingStatus['embeddable'] === 'boolean'
+        ? { embeddable: existingStatus['embeddable'] }
+        : {}),
+      ...(typeof existingStatus['publicStatsViewable'] === 'boolean'
+        ? { publicStatsViewable: existingStatus['publicStatsViewable'] }
+        : {}),
+      selfDeclaredMadeForKids:
+        typeof madeForKids === 'boolean'
+          ? madeForKids
+          : Boolean(existingStatus['selfDeclaredMadeForKids']),
+    };
+
+    const updateResp = await fetch(
+      'https://www.googleapis.com/youtube/v3/videos?part=snippet,status',
+      {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          id: cleanId,
+          snippet: nextSnippet,
+          status: nextStatus,
+        }),
+      },
+    );
+    if (!updateResp.ok) {
+      const errJson = (await updateResp.json()) as { error?: { message?: string } };
+      res.status(updateResp.status).json({
+        error: errJson.error?.message || 'Failed to update YouTube video SEO.',
+      });
+      return;
+    }
+    res.json({ ok: true, videoId: cleanId, title: cleanTitle });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'YouTube video update failed.',
     });
   }
 });

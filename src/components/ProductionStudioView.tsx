@@ -49,6 +49,7 @@ import {
   type MediaAsset,
   type PillarId,
   type VideoStyleId,
+  type YouTubeVideoInfo,
 } from '../types/channel';
 import { ConfirmDialog } from './ConfirmDialog';
 
@@ -59,6 +60,8 @@ interface ProductionStudioViewProps {
   selectedId: string | null;
   onSelectId: (id: string | null) => void;
   youtubeConnected: boolean;
+  ytVideos?: YouTubeVideoInfo[];
+  onRefreshYouTube?: () => void;
   onRequireYouTubeConnect: () => void;
   onNotify: (msg: string) => void;
 }
@@ -72,6 +75,8 @@ export function ProductionStudioView({
   selectedId,
   onSelectId,
   youtubeConnected,
+  ytVideos = [],
+  onRefreshYouTube,
   onRequireYouTubeConnect,
   onNotify,
 }: ProductionStudioViewProps) {
@@ -127,6 +132,8 @@ export function ProductionStudioView({
   const [saving, setSaving] = useState(false);
   const [scriptBusy, setScriptBusy] = useState(false);
   const [seoBusy, setSeoBusy] = useState(false);
+  const [seoPushBusy, setSeoPushBusy] = useState(false);
+  const [targetYtVideoId, setTargetYtVideoId] = useState('');
   const [videoBusy, setVideoBusy] = useState(false);
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [musicBusy, setMusicBusy] = useState(false);
@@ -155,6 +162,7 @@ export function ProductionStudioView({
     setMadeForKids(Boolean(activeItem.madeForKids));
     setAudienceNote(activeItem.audienceNote || '');
     setScheduledAt(activeItem.scheduledAt ? activeItem.scheduledAt.slice(0, 16) : '');
+    setTargetYtVideoId(activeItem.youtubeVideoId || ytVideos[0]?.id || '');
     setDialogueTurns([]);
     setCustomMusicSuggestions([]);
     setMusicDirectorNote('');
@@ -1045,6 +1053,62 @@ export function ProductionStudioView({
       onNotify(err instanceof Error ? err.message : 'Upload failed.');
     } finally {
       setUploading(false);
+    }
+  };
+
+  const handlePushSeoToYouTube = async () => {
+    if (!activeItem) return;
+    const videoId = targetYtVideoId || activeItem.youtubeVideoId || '';
+    if (!videoId) {
+      onNotify('Select your YouTube video first.');
+      return;
+    }
+    setSeoPushBusy(true);
+    try {
+      const parsedTags = seoTagsText
+        .split(',')
+        .map((t) => t.replace(/^#+/, '').trim())
+        .filter(Boolean);
+      const parsedHashtags = seoHashtagsText
+        .split(/\s+/)
+        .map((h) => h.trim())
+        .filter(Boolean);
+      const fullDescription = [seoDescription.trim(), parsedHashtags.join(' ')]
+        .filter(Boolean)
+        .join('\n\n');
+
+      const resp = await fetch('/api/youtube/videos/update', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          videoId,
+          title: title.trim(),
+          description: fullDescription,
+          tags: parsedTags,
+          madeForKids,
+        }),
+      });
+      const data = (await resp.json()) as { ok?: boolean; error?: string };
+      if (!resp.ok || !data.ok) {
+        throw new Error(data.error || 'Could not update SEO on YouTube.');
+      }
+
+      await updateContentItem(uid, activeItem.id, {
+        title: title.trim(),
+        seoDescription,
+        seoTags: parsedTags,
+        seoHashtags: parsedHashtags,
+        pinnedComment,
+        madeForKids,
+        youtubeVideoId: videoId,
+      });
+      onRefreshYouTube?.();
+      onNotify('Title, description, hashtags, tags & audience pushed live to YouTube!');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'SEO update failed.');
+    } finally {
+      setSeoPushBusy(false);
     }
   };
 
@@ -2441,9 +2505,19 @@ export function ProductionStudioView({
 
                     <div className="grid sm:grid-cols-2 gap-4">
                       <label className="block">
-                        <span className="text-xs font-medium text-[#1F2421] block mb-1">
-                          Tags (comma-separated)
-                        </span>
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="text-xs font-medium text-[#1F2421]">
+                            Tags (comma-separated)
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyText('tags', seoTagsText)}
+                            className="inline-flex items-center gap-1 text-[11px] text-[#1F4E46] hover:underline"
+                          >
+                            {copiedKey === 'tags' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                            {copiedKey === 'tags' ? 'Copied' : 'Copy'}
+                          </button>
+                        </div>
                         <input
                           type="text"
                           value={seoTagsText}
@@ -2452,9 +2526,19 @@ export function ProductionStudioView({
                         />
                       </label>
                       <label className="block">
-                        <span className="text-xs font-medium text-[#1F2421] block mb-1">
-                          Hashtags
-                        </span>
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="text-xs font-medium text-[#1F2421]">
+                            Hashtags
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyText('hashtags', seoHashtagsText)}
+                            className="inline-flex items-center gap-1 text-[11px] text-[#1F4E46] hover:underline"
+                          >
+                            {copiedKey === 'hashtags' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                            {copiedKey === 'hashtags' ? 'Copied' : 'Copy'}
+                          </button>
+                        </div>
                         <input
                           type="text"
                           value={seoHashtagsText}
@@ -2465,9 +2549,19 @@ export function ProductionStudioView({
                     </div>
 
                     <label className="block">
-                      <span className="text-xs font-medium text-[#1F2421] block mb-1">
-                        Pinned comment prompt
-                      </span>
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="text-xs font-medium text-[#1F2421]">
+                          Pinned comment prompt
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyText('pin', pinnedComment)}
+                          className="inline-flex items-center gap-1 text-[11px] text-[#1F4E46] hover:underline"
+                        >
+                          {copiedKey === 'pin' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                          {copiedKey === 'pin' ? 'Copied' : 'Copy'}
+                        </button>
+                      </div>
                       <input
                         type="text"
                         value={pinnedComment}
@@ -2494,6 +2588,69 @@ export function ProductionStudioView({
                         {audienceNote ||
                           'All-ages general-audience videos (appealing to both adults and kids) are normally set to Not Made for Kids so comments, notifications, and full ads stay unlocked.'}
                       </p>
+                    </div>
+
+                    {/* One-click Push SEO live to YouTube */}
+                    <div className="p-4 rounded-lg bg-[#EAF1EF]/60 border border-[#C6DBD5] space-y-3">
+                      <div>
+                        <h4 className="text-xs font-semibold text-[#1F4E46]">
+                          Push this SEO straight onto your YouTube video
+                        </h4>
+                        <p className="text-[11px] text-[#1F2421]/80 mt-0.5 leading-relaxed">
+                          Updates your live <strong>Title</strong>, <strong>Description + Hashtags</strong>,{' '}
+                          <strong>Tags</strong>, and <strong>Not Made for Kids</strong> setting on YouTube in
+                          one click—without changing privacy or schedule. (Only pinning a comment stays manual
+                          on YouTube.)
+                        </p>
+                      </div>
+                      {youtubeConnected ? (
+                        <div className="flex flex-col sm:flex-row gap-2.5">
+                          <select
+                            value={targetYtVideoId}
+                            onChange={(e) => setTargetYtVideoId(e.target.value)}
+                            className="flex-1 px-3 py-2 rounded-lg border border-[#C6DBD5] bg-white text-xs text-[#1F2421]"
+                          >
+                            <option value="">Choose an uploaded YouTube video...</option>
+                            {ytVideos.map((v) => (
+                              <option key={v.id} value={v.id}>
+                                {v.title} ({v.privacyStatus})
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => void handlePushSeoToYouTube()}
+                            disabled={seoPushBusy || !targetYtVideoId}
+                            className="px-4 py-2 rounded-lg bg-[#1F4E46] text-white text-xs font-medium hover:bg-[#163A34] disabled:opacity-55 flex items-center justify-center gap-1.5 whitespace-nowrap"
+                          >
+                            {seoPushBusy ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Upload className="w-3.5 h-3.5" />
+                            )}
+                            {seoPushBusy ? 'Updating YouTube...' : 'Push SEO live to YouTube'}
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={onRequireYouTubeConnect}
+                          className="px-4 py-2 rounded-lg bg-[#1F4E46] text-white text-xs font-medium hover:bg-[#163A34]"
+                        >
+                          Connect YouTube to push SEO automatically
+                        </button>
+                      )}
+                      {targetYtVideoId && (
+                        <a
+                          href={`https://www.youtube.com/watch?v=${targetYtVideoId}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-[#1F4E46] hover:underline"
+                        >
+                          Open video on YouTube to post &amp; pin your comment
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      )}
                     </div>
                   </div>
                 )}

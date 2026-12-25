@@ -9,6 +9,8 @@ interface YouTubeConnectViewProps {
   redirectUri: string;
   ytChannel: YouTubeChannelInfo | null;
   ytVideos: YouTubeVideoInfo[];
+  refreshing?: boolean;
+  lastSyncedAt?: string | null;
   onConnected: () => void;
   onDisconnected: () => void;
   onRefresh: () => void;
@@ -21,6 +23,8 @@ export function YouTubeConnectView({
   redirectUri,
   ytChannel,
   ytVideos,
+  refreshing = false,
+  lastSyncedAt = null,
   onConnected,
   onDisconnected,
   onRefresh,
@@ -125,14 +129,20 @@ export function YouTubeConnectView({
           </h1>
         </div>
         {connected && (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {lastSyncedAt && (
+              <span className="text-[11px] text-[#5C635D] font-mono tabular-nums mr-1">
+                Synced {lastSyncedAt}
+              </span>
+            )}
             <button
               type="button"
               onClick={onRefresh}
-              className="px-3.5 py-2 rounded-lg bg-[#F3EFE7] text-[#1F2421] text-xs font-medium hover:bg-[#E7E2D8] flex items-center gap-1.5 whitespace-nowrap"
+              disabled={refreshing}
+              className="px-3.5 py-2 rounded-lg bg-[#F3EFE7] text-[#1F2421] text-xs font-medium hover:bg-[#E7E2D8] disabled:opacity-60 flex items-center gap-1.5 whitespace-nowrap"
             >
-              <RefreshCw className="w-3.5 h-3.5" />
-              Refresh
+              <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+              {refreshing ? 'Refreshing...' : 'Refresh'}
             </button>
             <button
               type="button"
@@ -273,6 +283,11 @@ export function YouTubeConnectView({
                   <div className="font-sans text-[11px] text-[#5C635D]">Videos</div>
                 </div>
               </div>
+              <p className="w-full text-[11px] text-[#5C635D] pt-3 border-t border-[#E7E2D8]">
+                Note: YouTube updates individual video views quickly, but its channel-wide{' '}
+                <strong>Total views</strong> counter can lag by several hours (and skips
+                unlisted/private videos).
+              </p>
             </section>
           )}
 

@@ -79,6 +79,7 @@ function StudioApp() {
   const [ytVideos, setYtVideos] = useState<YouTubeVideoInfo[]>([]);
   const [ytAnalytics, setYtAnalytics] = useState<YouTubeAnalyticsResponse | null>(null);
   const [loadingYt, setLoadingYt] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
@@ -211,32 +212,67 @@ function StudioApp() {
     };
   }, [authReady, uid]);
 
-  const fetchYouTubeData = useCallback(async () => {
-    setLoadingYt(true);
-    try {
-      const [chRes, vidRes, anRes] = await Promise.all([
-        fetch('/api/youtube/channel', { credentials: 'include' }),
-        fetch('/api/youtube/videos', { credentials: 'include' }),
-        fetch('/api/youtube/analytics?days=28', { credentials: 'include' }),
-      ]);
-      if (chRes.ok) {
-        const j = (await chRes.json()) as { channel?: YouTubeChannelInfo | null };
-        setYtChannel(j.channel ?? null);
+  const fetchYouTubeData = useCallback(
+    async (showFeedback = false) => {
+      setLoadingYt(true);
+      try {
+        const ts = Date.now();
+        const [chRes, vidRes, anRes] = await Promise.all([
+          fetch(`/api/youtube/channel?_=${ts}`, { credentials: 'include', cache: 'no-store' }),
+          fetch(`/api/youtube/videos?_=${ts}`, { credentials: 'include', cache: 'no-store' }),
+          fetch(`/api/youtube/analytics?days=28&_=${ts}`, {
+            credentials: 'include',
+            cache: 'no-store',
+          }),
+        ]);
+        let anyOk = false;
+        let errMsg = '';
+        if (chRes.ok) {
+          const j = (await chRes.json()) as { channel?: YouTubeChannelInfo | null };
+          setYtChannel(j.channel ?? null);
+          anyOk = true;
+        } else {
+          const e = (await chRes.json().catch(() => ({}))) as { error?: string };
+          errMsg = e.error || `Channel sync failed (${chRes.status})`;
+        }
+        if (vidRes.ok) {
+          const j = (await vidRes.json()) as { videos?: YouTubeVideoInfo[] };
+          setYtVideos(j.videos ?? []);
+          anyOk = true;
+        }
+        if (anRes.ok) {
+          const j = (await anRes.json()) as YouTubeAnalyticsResponse;
+          setYtAnalytics(j);
+          anyOk = true;
+        }
+        if (anyOk) {
+          setLastSyncedAt(
+            new Date().toLocaleTimeString([], {
+              hour: 'numeric',
+              minute: '2-digit',
+              second: '2-digit',
+            }),
+          );
+        }
+        if (showFeedback) {
+          notify(
+            errMsg && !anyOk
+              ? errMsg
+              : errMsg
+                ? `Partially refreshed — ${errMsg}`
+                : 'YouTube stats refreshed!',
+          );
+        }
+      } catch {
+        if (showFeedback) {
+          notify('Could not reach YouTube right now. Please try again.');
+        }
+      } finally {
+        setLoadingYt(false);
       }
-      if (vidRes.ok) {
-        const j = (await vidRes.json()) as { videos?: YouTubeVideoInfo[] };
-        setYtVideos(j.videos ?? []);
-      }
-      if (anRes.ok) {
-        const j = (await anRes.json()) as YouTubeAnalyticsResponse;
-        setYtAnalytics(j);
-      }
-    } catch {
-      // keep existing state cleanly
-    } finally {
-      setLoadingYt(false);
-    }
-  }, []);
+    },
+    [notify],
+  );
 
   const checkYouTubeStatus = useCallback(async () => {
     try {
@@ -406,6 +442,8 @@ function StudioApp() {
               selectedId={selectedContentId}
               onSelectId={setSelectedContentId}
               youtubeConnected={ytConnected}
+              ytVideos={ytVideos}
+              onRefreshYouTube={() => void fetchYouTubeData(false)}
               onRequireYouTubeConnect={() => setActiveView('youtube')}
               onNotify={notify}
             />
@@ -446,7 +484,7 @@ function StudioApp() {
               ytChannel={ytChannel}
               ytAnalytics={ytAnalytics}
               loadingAnalytics={loadingYt}
-              onRefreshYouTube={() => void fetchYouTubeData()}
+              onRefreshYouTube={() => void fetchYouTubeData(true)}
               onRequireYouTubeConnect={() => setActiveView('youtube')}
               onReportSaved={() => {
                 void loadChannelReports(user.uid).then(setReports).catch(() => {});
@@ -462,9 +500,11 @@ function StudioApp() {
               redirectUri={redirectUri}
               ytChannel={ytChannel}
               ytVideos={ytVideos}
+              refreshing={loadingYt}
+              lastSyncedAt={lastSyncedAt}
               onConnected={() => {
                 setYtConnected(true);
-                void fetchYouTubeData();
+                void fetchYouTubeData(true);
                 notify('YouTube channel connected.');
               }}
               onDisconnected={() => {
@@ -472,8 +512,9 @@ function StudioApp() {
                 setYtChannel(null);
                 setYtVideos([]);
                 setYtAnalytics(null);
+                setLastSyncedAt(null);
               }}
-              onRefresh={() => void fetchYouTubeData()}
+              onRefresh={() => void fetchYouTubeData(true)}
               onNotify={notify}
             />
           )}
