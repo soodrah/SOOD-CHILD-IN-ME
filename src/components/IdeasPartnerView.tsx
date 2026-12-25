@@ -5,10 +5,12 @@ import {
   Plus,
   Send,
   Sparkles,
+  Upload,
 } from 'lucide-react';
 import { useState } from 'react';
 import { createContentItem, savePartnerMessage } from '../lib/channelDb';
 import { getStarterLaunchDrafts } from '../lib/starterKit';
+import { VoiceInputButton } from './VoiceInputButton';
 import {
   LENS_FIT_LABELS,
   PILLAR_MAP,
@@ -62,10 +64,40 @@ export function IdeasPartnerView({
   const [rawIdea, setRawIdea] = useState('');
   const [evaluating, setEvaluating] = useState(false);
   const [evaluated, setEvaluated] = useState<GeneratedIdea | null>(null);
+  const [uploadingMemo, setUploadingMemo] = useState(false);
 
   // Co-producer chat
   const [chatInput, setChatInput] = useState('');
   const [chatLoading, setChatLoading] = useState(false);
+
+  const appendText = (prev: string, added: string) =>
+    prev.trim() ? `${prev.trim()}\n\n${added.trim()}` : added.trim();
+
+  const handleUploadVoiceMemo = async (file: File | undefined) => {
+    if (!file) return;
+    setUploadingMemo(true);
+    try {
+      const mimeType = (file.type || 'audio/mp4').split(';')[0].trim();
+      const resp = await fetch('/api/studio/transcribe', {
+        method: 'POST',
+        headers: { 'Content-Type': mimeType },
+        body: file,
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        transcript?: string;
+        error?: string;
+      };
+      if (!resp.ok || !data.transcript) {
+        throw new Error(data.error || 'Could not transcribe audio memo.');
+      }
+      setRawIdea((prev) => appendText(prev, data.transcript!));
+      onNotify('Voice memo transcribed into your story box!');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Audio transcription failed.');
+    } finally {
+      setUploadingMemo(false);
+    }
+  };
 
   const handleGenerateIdeas = async () => {
     setGenerating(true);
@@ -244,14 +276,24 @@ export function IdeasPartnerView({
               </button>
             </div>
 
-            <div className="flex flex-col sm:flex-row gap-2.5">
-              <input
-                type="text"
-                value={topicPrompt}
-                onChange={(e) => setTopicPrompt(e.target.value)}
-                placeholder="Optional angle (e.g., how phones remember Wi-Fi, timeless kindness fables)"
-                className="flex-1 px-3.5 py-2.5 rounded-lg border border-[#E7E2D8] bg-[#FAF8F4] text-sm focus:outline-none focus:border-[#1F4E46]"
-              />
+            <div className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center">
+              <div className="flex-1 flex items-center gap-2">
+                <input
+                  type="text"
+                  value={topicPrompt}
+                  onChange={(e) => setTopicPrompt(e.target.value)}
+                  placeholder="Type or tap the mic (e.g., how phones remember Wi-Fi, timeless kindness fables)"
+                  className="flex-1 px-3.5 py-2.5 rounded-lg border border-[#E7E2D8] bg-[#FAF8F4] text-sm focus:outline-none focus:border-[#1F4E46]"
+                />
+                <VoiceInputButton
+                  onTranscript={(text) =>
+                    setTopicPrompt((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text))
+                  }
+                  onNotify={onNotify}
+                  ariaLabel="Dictate topic angle with microphone"
+                  disabled={generating}
+                />
+              </div>
               <button
                 type="button"
                 onClick={handleGenerateIdeas}
@@ -415,22 +457,68 @@ export function IdeasPartnerView({
                 audience, reframes it for adults and kids alike, and advises on COPPA.
               </p>
             </div>
-            <div className="flex flex-col sm:flex-row gap-2.5">
-              <input
-                type="text"
+            <div className="space-y-3">
+              <textarea
+                rows={4}
                 value={rawIdea}
                 onChange={(e) => setRawIdea(e.target.value)}
-                placeholder="e.g., A 45-second video explaining how noise-cancelling headphones erase sound"
-                className="flex-1 px-3.5 py-2.5 rounded-lg border border-[#E7E2D8] bg-[#FAF8F4] text-sm focus:outline-none focus:border-[#1F4E46]"
+                placeholder="Type or click Narrate story to tell your full idea out loud—even long multi-minute stories work cleanly and stay here for editing..."
+                className="w-full px-3.5 py-2.5 rounded-lg border border-[#E7E2D8] bg-[#FAF8F4] text-sm leading-relaxed focus:outline-none focus:border-[#1F4E46] resize-y"
               />
-              <button
-                type="button"
-                onClick={handleEvaluateIdea}
-                disabled={evaluating || !rawIdea.trim()}
-                className="px-4 py-2.5 rounded-lg bg-[#F3EFE7] text-[#1F2421] text-sm font-medium hover:bg-[#E7E2D8] transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
-              >
-                {evaluating ? 'Checking...' : 'Check fit'}
-              </button>
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <VoiceInputButton
+                    label="Narrate story"
+                    ariaLabel="Narrate your long story idea with microphone"
+                    onTranscript={(text) => setRawIdea((prev) => appendText(prev, text))}
+                    onNotify={onNotify}
+                    disabled={evaluating || uploadingMemo}
+                  />
+                  <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#E7E2D8] bg-[#FAF8F4] text-xs font-medium text-[#5C635D] hover:text-[#1F2421] hover:border-[#1F4E46] cursor-pointer whitespace-nowrap">
+                    {uploadingMemo ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Upload className="w-3.5 h-3.5" />
+                    )}
+                    <span>{uploadingMemo ? 'Transcribing...' : 'Upload voice memo'}</span>
+                    <input
+                      type="file"
+                      accept="audio/*,.m4a,.mp3,.wav,.webm,.ogg"
+                      className="hidden"
+                      disabled={uploadingMemo}
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = '';
+                        void handleUploadVoiceMemo(f);
+                      }}
+                    />
+                  </label>
+                  {rawIdea.trim() && (
+                    <span className="text-[11px] text-[#5C635D] font-mono tabular-nums">
+                      {rawIdea.trim().split(/\s+/).length} words
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  {rawIdea.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => setRawIdea('')}
+                      className="px-3 py-2 rounded-lg text-xs text-[#5C635D] hover:text-[#1F2421]"
+                    >
+                      Clear
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleEvaluateIdea}
+                    disabled={evaluating || !rawIdea.trim()}
+                    className="px-4 py-2 rounded-lg bg-[#1F4E46] text-white text-xs font-medium hover:bg-[#163A34] transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+                  >
+                    {evaluating ? 'Checking...' : 'Check fit'}
+                  </button>
+                </div>
+              </div>
             </div>
 
             {evaluated && (
@@ -540,19 +628,33 @@ export function IdeasPartnerView({
               e.preventDefault();
               void handleSendChat();
             }}
-            className="p-3.5 border-t border-[#E7E2D8] flex items-center gap-2"
+            className="p-3.5 border-t border-[#E7E2D8] flex items-end gap-2"
           >
-            <input
-              type="text"
+            <textarea
+              rows={2}
               value={chatInput}
               onChange={(e) => setChatInput(e.target.value)}
-              placeholder="Ask your YouTube partner..."
-              className="flex-1 px-3.5 py-2 rounded-lg border border-[#E7E2D8] bg-[#FAF8F4] text-sm focus:outline-none focus:border-[#1F4E46]"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  void handleSendChat();
+                }
+              }}
+              placeholder="Ask or narrate a long question..."
+              className="flex-1 px-3.5 py-2 rounded-lg border border-[#E7E2D8] bg-[#FAF8F4] text-sm leading-snug focus:outline-none focus:border-[#1F4E46] resize-none"
+            />
+            <VoiceInputButton
+              onTranscript={(text) =>
+                setChatInput((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text))
+              }
+              onNotify={onNotify}
+              ariaLabel="Narrate chat message with microphone"
+              disabled={chatLoading}
             />
             <button
               type="submit"
               disabled={chatLoading || !chatInput.trim()}
-              className="p-2.5 rounded-lg bg-[#1F4E46] text-white hover:bg-[#163A34] transition-colors disabled:opacity-50"
+              className="p-2.5 rounded-lg bg-[#1F4E46] text-white hover:bg-[#163A34] transition-colors disabled:opacity-50 shrink-0"
               aria-label="Send message"
             >
               <Send className="w-4 h-4" />

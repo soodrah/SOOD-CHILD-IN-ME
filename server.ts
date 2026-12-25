@@ -2,6 +2,7 @@ import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import cookieParser from 'cookie-parser';
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
@@ -14,8 +15,14 @@ import {
   mediaBetaAi,
   safeParseJson,
 } from './server/geminiService.ts';
-import { deleteMediaFile, readMediaFile, saveMediaBuffer } from './server/mediaStore.ts';
-import { assembleFinalVideo } from './server/videoAssembler.ts';
+import {
+  deleteMediaFile,
+  isAllowedMediaMime,
+  readMediaFile,
+  saveMediaBuffer,
+  streamRequestToMedia,
+} from './server/mediaStore.ts';
+import { assembleFinalVideo, stitchChapters } from './server/videoAssembler.ts';
 import {
   SESSION_COOKIE_NAME,
   STATE_COOKIE_NAME,
@@ -445,7 +452,7 @@ app.post('/api/youtube/videos/upload', async (req, res) => {
       },
     };
 
-    const videoBuffer = fs.readFileSync(videoFile.filePath);
+    const fileStat = fs.statSync(videoFile.filePath);
     const initResp = await fetch(
       'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status',
       {
@@ -453,7 +460,7 @@ app.post('/api/youtube/videos/upload', async (req, res) => {
         headers: {
           Authorization: `Bearer ${token}`,
           'Content-Type': 'application/json; charset=UTF-8',
-          'X-Upload-Content-Length': String(videoBuffer.length),
+          'X-Upload-Content-Length': String(fileStat.size),
           'X-Upload-Content-Type': videoFile.mimeType,
         },
         body: JSON.stringify(metadata),
@@ -469,15 +476,19 @@ app.post('/api/youtube/videos/upload', async (req, res) => {
       res.status(500).json({ error: 'YouTube did not return a resumable upload URL.' });
       return;
     }
+    const uploadStream = Readable.toWeb(
+      fs.createReadStream(videoFile.filePath),
+    ) as unknown as BodyInit;
     const putResp = await fetch(uploadUrl, {
       method: 'PUT',
       headers: {
         Authorization: `Bearer ${token}`,
         'Content-Type': videoFile.mimeType,
-        'Content-Length': String(videoBuffer.length),
+        'Content-Length': String(fileStat.size),
       },
-      body: videoBuffer,
-    });
+      body: uploadStream,
+      duplex: 'half',
+    } as RequestInit & { duplex: 'half' });
     const uploaded = (await putResp.json()) as {
       id?: string;
       status?: { privacyStatus?: string; publishAt?: string };
@@ -1763,40 +1774,118 @@ app.post('/api/studio/assemble', async (req, res) => {
   }
 });
 
-app.post(
-  '/api/media/upload',
-  express.raw({
-    type: [
-      'video/mp4',
-      'video/webm',
-      'video/quicktime',
-      'audio/wav',
-      'audio/x-wav',
-      'audio/mpeg',
-      'audio/mp3',
-      'audio/mp4',
-      'audio/x-m4a',
-      'image/png',
-      'image/jpeg',
-      'image/webp',
-    ],
-    limit: '150mb',
-  }),
-  (req, res) => {
-    const contentType = String(req.headers['content-type'] || '')
-      .split(';')[0]
-      .trim()
-      .toLowerCase();
-    if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
-      res.status(400).json({
-        error: 'No media file received or unsupported file format. Try MP4, MOV, WebM, WAV, or MP3.',
-      });
+app.post('/api/studio/stitch-chapters', async (req, res) => {
+  try {
+    const { chapterAssetIds, format } = req.body as {
+      chapterAssetIds?: string[];
+      format?: 'short' | 'long_form';
+    };
+    if (!Array.isArray(chapterAssetIds) || chapterAssetIds.length < 2) {
+      res.status(400).json({ error: 'Select at least 2 chapter videos to stitch together.' });
       return;
     }
-    const saved = saveMediaBuffer(req.body, contentType || 'video/mp4');
-    res.json(saved);
+    const result = await stitchChapters({
+      chapterAssetIds,
+      format,
+    });
+    res.json(result);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Could not stitch chapter videos.';
+    res.status(400).json({ error: message });
+  }
+});
+
+// Transcribe long spoken story narrations with Gemini 3.5 Transcribe (v1beta)
+app.post(
+  '/api/studio/transcribe',
+  express.raw({
+    type: [
+      'audio/webm',
+      'audio/ogg',
+      'audio/mp4',
+      'audio/x-m4a',
+      'audio/mpeg',
+      'audio/mp3',
+      'audio/wav',
+      'audio/x-wav',
+      'video/webm',
+    ],
+    limit: '50mb',
+  }),
+  async (req, res) => {
+    try {
+      const rawType = String(req.headers['content-type'] || 'audio/webm')
+        .split(';')[0]
+        .trim()
+        .toLowerCase();
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+        res.status(400).json({ error: 'No audio recording received. Please try again.' });
+        return;
+      }
+      const mimeType =
+        rawType === 'video/webm'
+          ? 'audio/webm'
+          : rawType === 'audio/x-m4a'
+            ? 'audio/mp4'
+            : rawType === 'audio/x-wav'
+              ? 'audio/wav'
+              : rawType === 'audio/mp3'
+                ? 'audio/mpeg'
+                : rawType;
+
+      const base64Audio = req.body.toString('base64');
+      const interaction = await audioAi.interactions.create({
+        model: 'gemini-3.5-transcribe',
+        input: [
+          {
+            type: 'audio',
+            data: base64Audio,
+            mime_type: mimeType,
+          },
+          {
+            type: 'text',
+            text: 'Transcribe this spoken story or idea accurately with clean punctuation and paragraph breaks. Return only the transcribed words.',
+          },
+        ],
+        store: false,
+      });
+
+      const transcript = (interaction.output_text || '').trim();
+      if (!transcript) {
+        res.status(422).json({
+          error: 'Could not hear clear speech in the recording. Try speaking a bit closer to the mic.',
+        });
+        return;
+      }
+      res.json({ transcript });
+    } catch (err) {
+      res.status(500).json({ error: formatGeminiError(err) });
+    }
   },
 );
+
+const MAX_STREAM_UPLOAD_BYTES = 500 * 1024 * 1024; // 500 MB per clip/chapter
+
+app.post('/api/media/upload', async (req, res) => {
+  const contentType = String(req.headers['content-type'] || '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+  if (!isAllowedMediaMime(contentType)) {
+    res.status(400).json({
+      error:
+        'Unsupported file format. Try MP4, MOV, WebM, WAV, MP3, M4A, PNG, JPG, or WebP.',
+    });
+    return;
+  }
+  try {
+    const saved = await streamRequestToMedia(req, contentType, MAX_STREAM_UPLOAD_BYTES);
+    res.json(saved);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Upload failed.';
+    res.status(400).json({ error: message });
+  }
+});
 
 // Serve & download generated media assets safely
 app.get('/api/media/:id', (req, res) => {

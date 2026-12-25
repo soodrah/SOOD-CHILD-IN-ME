@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { readMediaFile, saveMediaBuffer, type StoredMediaMeta } from './mediaStore.ts';
+import { readMediaFile, saveMediaFromFilePath, type StoredMediaMeta } from './mediaStore.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -64,7 +64,7 @@ export async function assembleFinalVideo(
   options: AssembleVideoOptions,
 ): Promise<AssembleVideoResult> {
   const rawClipIds = Array.isArray(options.clipAssetIds) && options.clipAssetIds.length > 0
-    ? options.clipAssetIds.slice(0, 8)
+    ? options.clipAssetIds.slice(0, 24)
     : options.videoAssetId
       ? [options.videoAssetId]
       : [];
@@ -99,7 +99,8 @@ export async function assembleFinalVideo(
       ? totalClipsDuration
       : Math.max(totalClipsDuration, Math.min(musicDuration || 30, 30));
 
-  const targetDuration = Math.min(Math.max(rawTarget, 3), 180);
+  // Support up to 25-minute chapter/episode assemblies (1500s)
+  const targetDuration = Math.min(Math.max(rawTarget, 3), 1500);
 
   const isShort = options.format !== 'long_form';
   const targetW = isShort ? 1080 : 1920;
@@ -139,7 +140,7 @@ export async function assembleFinalVideo(
           : [{ info: clipInfos[0], dur: clipDurations[0] }];
         let cycleIdx = 0;
         let safety = 0;
-        while (sequenceDuration < targetDuration - 0.1 && safety < 16) {
+        while (sequenceDuration < targetDuration - 0.1 && safety < 60) {
           const next = pool[cycleIdx % pool.length];
           activeClips.push(next);
           sequenceDuration += next.dur;
@@ -269,7 +270,7 @@ export async function assembleFinalVideo(
   );
 
   try {
-    await execFileAsync('ffmpeg', args, { timeout: 240_000, maxBuffer: 10 * 1024 * 1024 });
+    await execFileAsync('ffmpeg', args, { timeout: 900_000, maxBuffer: 10 * 1024 * 1024 });
 
     let finalPath = tempOut;
     let finalDuration = targetDuration;
@@ -337,14 +338,13 @@ export async function assembleFinalVideo(
       );
 
       await execFileAsync('ffmpeg', concatArgs, {
-        timeout: 240_000,
+        timeout: 900_000,
         maxBuffer: 10 * 1024 * 1024,
       });
       finalPath = tempFinal;
     }
 
-    const outBuffer = fs.readFileSync(finalPath);
-    const saved = saveMediaBuffer(outBuffer, 'video/mp4');
+    const saved = saveMediaFromFilePath(finalPath, 'video/mp4');
     return {
       ...saved,
       durationSec: Math.round(finalDuration),
@@ -356,6 +356,207 @@ export async function assembleFinalVideo(
     };
   } finally {
     for (const p of [tempOut, tempFinal]) {
+      try {
+        if (fs.existsSync(p)) fs.unlinkSync(p);
+      } catch {
+        // ignore temp cleanup failure
+      }
+    }
+  }
+}
+
+export interface StitchChaptersOptions {
+  chapterAssetIds: string[];
+  format?: 'short' | 'long_form';
+}
+
+export interface StitchChaptersResult extends StoredMediaMeta {
+  durationSec: number;
+  chapterCount: number;
+  usedFastCopy: boolean;
+}
+
+interface ProbeStreamMeta {
+  width: number;
+  height: number;
+  vCodec: string;
+  aCodec: string;
+  sampleRate: number;
+}
+
+async function probeStreamMeta(filePath: string): Promise<ProbeStreamMeta> {
+  const { stdout } = await execFileAsync(
+    'ffprobe',
+    [
+      '-v',
+      'error',
+      '-show_entries',
+      'stream=codec_type,codec_name,width,height,sample_rate',
+      '-of',
+      'json',
+      filePath,
+    ],
+    { timeout: 15_000 },
+  );
+  const parsed = JSON.parse(stdout) as {
+    streams?: Array<{
+      codec_type?: string;
+      codec_name?: string;
+      width?: number;
+      height?: number;
+      sample_rate?: string;
+    }>;
+  };
+  const v = parsed.streams?.find((s) => s.codec_type === 'video');
+  const a = parsed.streams?.find((s) => s.codec_type === 'audio');
+  return {
+    width: Number(v?.width || 0),
+    height: Number(v?.height || 0),
+    vCodec: String(v?.codec_name || ''),
+    aCodec: String(a?.codec_name || ''),
+    sampleRate: Number(a?.sample_rate || 0),
+  };
+}
+
+/**
+ * Stitches 2 to 12 assembled chapter MP4s into one long-form master episode.
+ * Uses ultra-fast zero-reencode stream copy when all chapters already share the
+ * same H.264/AAC resolution & sample rate; falls back to normalized concat if mixed.
+ */
+export async function stitchChapters(
+  options: StitchChaptersOptions,
+): Promise<StitchChaptersResult> {
+  const rawIds = Array.isArray(options.chapterAssetIds)
+    ? options.chapterAssetIds.slice(0, 12)
+    : [];
+  const chapters = rawIds
+    .map((id) => readMediaFile(id))
+    .filter((info): info is NonNullable<ReturnType<typeof readMediaFile>> => Boolean(info));
+
+  if (chapters.length < 2) {
+    throw new Error('Add at least 2 chapter videos to stitch them together.');
+  }
+
+  const isShort = options.format === 'short';
+  const targetW = isShort ? 1080 : 1920;
+  const targetH = isShort ? 1920 : 1080;
+
+  const [durations, metas] = await Promise.all([
+    Promise.all(chapters.map((c) => probeDurationSeconds(c.filePath))),
+    Promise.all(chapters.map((c) => probeStreamMeta(c.filePath))),
+  ]);
+  const totalDuration = durations.reduce((sum, d) => sum + d, 0);
+
+  const first = metas[0];
+  const canFastCopy =
+    first.vCodec === 'h264' &&
+    first.aCodec === 'aac' &&
+    first.width > 0 &&
+    first.height > 0 &&
+    metas.every(
+      (m) =>
+        m.vCodec === first.vCodec &&
+        m.aCodec === first.aCodec &&
+        m.width === first.width &&
+        m.height === first.height &&
+        m.sampleRate === first.sampleRate,
+    );
+
+  const tempOut = path.join(
+    os.tmpdir(),
+    `studio-master-${crypto.randomUUID().replace(/-/g, '')}.mp4`,
+  );
+  const concatListPath = path.join(
+    os.tmpdir(),
+    `studio-chapters-${crypto.randomUUID().replace(/-/g, '')}.txt`,
+  );
+
+  try {
+    if (canFastCopy) {
+      const listContent = chapters
+        .map((c) => `file '${c.filePath.replace(/'/g, "'\\''")}'`)
+        .join('\n');
+      fs.writeFileSync(concatListPath, listContent, 'utf8');
+      await execFileAsync(
+        'ffmpeg',
+        [
+          '-y',
+          '-f',
+          'concat',
+          '-safe',
+          '0',
+          '-i',
+          concatListPath,
+          '-c',
+          'copy',
+          '-movflags',
+          '+faststart',
+          tempOut,
+        ],
+        { timeout: 600_000, maxBuffer: 10 * 1024 * 1024 },
+      );
+    } else {
+      const args: string[] = ['-y'];
+      const normParts: string[] = [];
+      const joinedPairs: string[] = [];
+      for (let i = 0; i < chapters.length; i++) {
+        args.push('-i', chapters[i].filePath);
+        const hasAudio = Boolean(metas[i].aCodec);
+        normParts.push(
+          `[${i}:v]scale=${targetW}:${targetH}:force_original_aspect_ratio=increase,crop=${targetW}:${targetH},setsar=1,fps=30,format=yuv420p[cv${i}]`,
+        );
+        if (hasAudio) {
+          normParts.push(`[${i}:a]aresample=48000,aformat=channel_layouts=stereo[ca${i}]`);
+        } else {
+          normParts.push(
+            `anullsrc=channel_layout=stereo:sample_rate=48000,atrim=0:${durations[i].toFixed(2)},asetpts=PTS-STARTPTS[ca${i}]`,
+          );
+        }
+        joinedPairs.push(`[cv${i}][ca${i}]`);
+      }
+      normParts.push(`${joinedPairs.join('')}concat=n=${chapters.length}:v=1:a=1[fv][fa]`);
+      args.push(
+        '-filter_complex',
+        normParts.join(';'),
+        '-map',
+        '[fv]',
+        '-map',
+        '[fa]',
+        '-c:v',
+        'libx264',
+        '-preset',
+        'veryfast',
+        '-crf',
+        '23',
+        '-pix_fmt',
+        'yuv420p',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '192k',
+        '-ar',
+        '48000',
+        '-ac',
+        '2',
+        '-movflags',
+        '+faststart',
+        tempOut,
+      );
+      await execFileAsync('ffmpeg', args, {
+        timeout: 900_000,
+        maxBuffer: 10 * 1024 * 1024,
+      });
+    }
+
+    const saved = saveMediaFromFilePath(tempOut, 'video/mp4');
+    return {
+      ...saved,
+      durationSec: Math.round(totalDuration),
+      chapterCount: chapters.length,
+      usedFastCopy: canFastCopy,
+    };
+  } finally {
+    for (const p of [tempOut, concatListPath]) {
       try {
         if (fs.existsSync(p)) fs.unlinkSync(p);
       } catch {

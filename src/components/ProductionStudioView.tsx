@@ -1,11 +1,15 @@
 import {
+  ArrowDown,
+  ArrowUp,
   Check,
   Copy,
   Download,
   ExternalLink,
   Film,
+  Layers,
   Loader2,
   Music,
+  Plus,
   Sparkles,
   Trash2,
   Upload,
@@ -138,6 +142,10 @@ export function ProductionStudioView({
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [musicBusy, setMusicBusy] = useState(false);
   const [assembleBusy, setAssembleBusy] = useState(false);
+  const [chapterIds, setChapterIds] = useState<string[]>([]);
+  const [chapterPickId, setChapterPickId] = useState('');
+  const [stitchBusy, setStitchBusy] = useState(false);
+  const [chapterUploadBusy, setChapterUploadBusy] = useState(false);
   const [uploadBusyKey, setUploadBusyKey] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [confirmUploadOpen, setConfirmUploadOpen] = useState(false);
@@ -812,6 +820,117 @@ export function ProductionStudioView({
       onNotify(err instanceof Error ? err.message : 'Video assembly failed.');
     } finally {
       setAssembleBusy(false);
+    }
+  };
+
+  const chapterCandidates = mediaAssets.filter((m) => m.kind === 'video');
+
+  const formatDurationLabel = (totalSec: number): string => {
+    const mins = Math.floor(totalSec / 60);
+    const secs = totalSec % 60;
+    return mins > 0 ? `${mins}m ${String(secs).padStart(2, '0')}s` : `${secs}s`;
+  };
+
+  const handleUploadChapter = async (file: File | undefined) => {
+    if (!file || !activeItem) return;
+    setChapterUploadBusy(true);
+    try {
+      const mimeType = inferMimeType(file, 'video/mp4');
+      const resp = await fetch('/api/media/upload', {
+        method: 'POST',
+        headers: { 'Content-Type': mimeType },
+        body: file,
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        assetId?: string;
+        mimeType?: string;
+        url?: string;
+        error?: string;
+      };
+      if (!resp.ok || !data.assetId || !data.url) {
+        throw new Error(data.error || 'Could not upload chapter video.');
+      }
+      await saveMediaAssetRecord(uid, {
+        assetId: data.assetId,
+        kind: 'video',
+        label: `Chapter — ${file.name.replace(/\.[^.]+$/, '').slice(0, 60)}`,
+        mimeType: data.mimeType || mimeType,
+        aspectRatio: format === 'short' ? '9:16' : '16:9',
+        prompt: 'Uploaded chapter video',
+        contentItemId: activeItem.id,
+        url: data.url,
+      });
+      setChapterIds((prev) => (prev.includes(data.assetId!) ? prev : [...prev, data.assetId!]));
+      onNotify(`Chapter "${file.name}" uploaded and added to the stitch queue!`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Chapter upload failed.');
+    } finally {
+      setChapterUploadBusy(false);
+    }
+  };
+
+  const handleMoveChapter = (idx: number, delta: -1 | 1) => {
+    setChapterIds((prev) => {
+      const target = idx + delta;
+      if (target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      const [item] = next.splice(idx, 1);
+      next.splice(target, 0, item);
+      return next;
+    });
+  };
+
+  const handleStitchChapters = async () => {
+    if (!activeItem || chapterIds.length < 2) {
+      onNotify('Add at least 2 chapters to stitch them together.');
+      return;
+    }
+    setStitchBusy(true);
+    try {
+      const resp = await fetch('/api/studio/stitch-chapters', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chapterAssetIds: chapterIds,
+          format,
+        }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        assetId?: string;
+        mimeType?: string;
+        url?: string;
+        durationSec?: number;
+        chapterCount?: number;
+        usedFastCopy?: boolean;
+        error?: string;
+      };
+      if (!resp.ok || !data.assetId || !data.url) {
+        throw new Error(data.error || 'Could not stitch chapter videos.');
+      }
+      const durText = data.durationSec ? formatDurationLabel(data.durationSec) : '';
+      await saveMediaAssetRecord(uid, {
+        assetId: data.assetId,
+        kind: 'video',
+        label: `Final assembled video — ${title.slice(0, 42)} (${data.chapterCount ?? chapterIds.length} chapters${durText ? ` · ${durText}` : ''})`,
+        mimeType: data.mimeType || 'video/mp4',
+        aspectRatio: format === 'short' ? '9:16' : '16:9',
+        prompt: `Stitched ${data.chapterCount ?? chapterIds.length} chapters (${data.usedFastCopy ? 'fast copy' : 'normalized'})`,
+        contentItemId: activeItem.id,
+        url: data.url,
+      });
+      await updateContentItem(uid, activeItem.id, {
+        stage: stage === 'idea' || stage === 'scripted' || stage === 'in_production' ? 'ready' : stage,
+      });
+      setStage((prev) =>
+        prev === 'idea' || prev === 'scripted' || prev === 'in_production' ? 'ready' : prev,
+      );
+      onNotify(
+        `Master video ready${durText ? ` (${durText})` : ''} from ${data.chapterCount ?? chapterIds.length} chapters${data.usedFastCopy ? ' (instant lossless stitch!)' : ''}!`,
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Chapter stitching failed.');
+    } finally {
+      setStitchBusy(false);
     }
   };
 
@@ -2431,6 +2550,147 @@ export function ProductionStudioView({
                                 Go to Publish
                               </button>
                             </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Step 5: Long-form Chapter Stitcher (15-20+ min episodes) */}
+                    <div className="pt-6 border-t border-[#E7E2D8] space-y-3">
+                      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                        <div>
+                          <h3 className="text-sm font-semibold text-[#1F2421] flex items-center gap-1.5">
+                            <Layers className="w-4 h-4 text-[#1F4E46]" />
+                            5. Long-form chapter stitcher (15–60 min episodes)
+                          </h3>
+                          <p className="text-xs text-[#5C635D] mt-0.5 leading-relaxed">
+                            Build a long story in <strong>chapters</strong> (up to 25 min &amp; 500 MB each),
+                            then combine <strong>2–12 chapters</strong> into one seamless master MP4.
+                            Matching chapters stitch almost instantly with zero quality loss.
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <select
+                          value={chapterPickId}
+                          onChange={(e) => setChapterPickId(e.target.value)}
+                          className="flex-1 px-3 py-2 rounded-lg border border-[#E7E2D8] bg-[#FAF8F4] text-xs text-[#1F2421]"
+                        >
+                          <option value="">Choose a video from your studio library...</option>
+                          {chapterCandidates.map((m) => (
+                            <option key={m.assetId} value={m.assetId}>
+                              {m.label}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={!chapterPickId || chapterIds.length >= 12}
+                          onClick={() => {
+                            if (!chapterPickId) return;
+                            setChapterIds((prev) => [...prev, chapterPickId]);
+                            setChapterPickId('');
+                          }}
+                          className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg bg-[#F3EFE7] text-[#1F2421] text-xs font-medium hover:bg-[#E7E2D8] disabled:opacity-50 whitespace-nowrap"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          Add chapter
+                        </button>
+                        <label className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-[#E7E2D8] bg-white text-xs font-medium text-[#1F4E46] hover:border-[#1F4E46] cursor-pointer whitespace-nowrap">
+                          {chapterUploadBusy ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Upload className="w-3.5 h-3.5" />
+                          )}
+                          {chapterUploadBusy ? 'Uploading...' : 'Upload MP4 (500 MB)'}
+                          <input
+                            type="file"
+                            accept="video/mp4,video/webm,video/quicktime"
+                            className="hidden"
+                            disabled={chapterUploadBusy}
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              e.target.value = '';
+                              void handleUploadChapter(f);
+                            }}
+                          />
+                        </label>
+                      </div>
+
+                      {chapterIds.length > 0 && (
+                        <div className="space-y-2">
+                          <div className="divide-y divide-[#E7E2D8] rounded-lg border border-[#E7E2D8] bg-[#FAF8F4] overflow-hidden">
+                            {chapterIds.map((cid, idx) => {
+                              const meta = chapterCandidates.find((m) => m.assetId === cid);
+                              return (
+                                <div
+                                  key={`${cid}-${idx}`}
+                                  className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs"
+                                >
+                                  <div className="min-w-0 flex items-center gap-2.5">
+                                    <span className="font-mono text-[11px] font-semibold text-[#1F4E46] shrink-0">
+                                      Ch {idx + 1}
+                                    </span>
+                                    <span className="truncate text-[#1F2421]">
+                                      {meta?.label || cid}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleMoveChapter(idx, -1)}
+                                      disabled={idx === 0}
+                                      className="p-1 rounded hover:bg-[#E7E2D8] text-[#5C635D] disabled:opacity-30"
+                                      aria-label="Move chapter up"
+                                    >
+                                      <ArrowUp className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleMoveChapter(idx, 1)}
+                                      disabled={idx === chapterIds.length - 1}
+                                      className="p-1 rounded hover:bg-[#E7E2D8] text-[#5C635D] disabled:opacity-30"
+                                      aria-label="Move chapter down"
+                                    >
+                                      <ArrowDown className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setChapterIds((prev) => prev.filter((_, i) => i !== idx))
+                                      }
+                                      className="p-1 rounded hover:bg-[#F9DADA] text-[#B42318]"
+                                      aria-label="Remove chapter"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[11px] text-[#5C635D]">
+                              {chapterIds.length} chapter{chapterIds.length === 1 ? '' : 's'} queued
+                              (max 12)
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => void handleStitchChapters()}
+                              disabled={stitchBusy || chapterIds.length < 2}
+                              className="px-4 py-2 rounded-lg bg-[#1F4E46] text-white text-xs font-medium hover:bg-[#163A34] disabled:opacity-50 inline-flex items-center gap-2 whitespace-nowrap"
+                            >
+                              {stitchBusy ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Layers className="w-3.5 h-3.5" />
+                              )}
+                              {stitchBusy
+                                ? 'Stitching master video...'
+                                : `Stitch ${chapterIds.length} chapters into 1 master video`}
+                            </button>
                           </div>
                         </div>
                       )}
