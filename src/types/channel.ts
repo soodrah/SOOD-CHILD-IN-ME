@@ -152,6 +152,7 @@ export interface VideoStylePreset {
   characterCue: string;
   samplePromptPrefix: string;
   styleTag: string;
+  previewImageUrl: string;
 }
 
 export const VIDEO_STYLES: Record<VideoStyleId, VideoStylePreset> = {
@@ -167,6 +168,7 @@ export const VIDEO_STYLES: Record<VideoStyleId, VideoStylePreset> = {
     samplePromptPrefix:
       'Stylized 3D animated big-head mini-me cinematic shot, warm golden sunlight, shallow depth of field, playful expressive motion, colorful unbranded background, zero text',
     styleTag: '3d',
+    previewImageUrl: '/src/assets/images/style_preview_3d_1798299604606.jpg',
   },
   claymation: {
     id: 'claymation',
@@ -180,6 +182,7 @@ export const VIDEO_STYLES: Record<VideoStyleId, VideoStylePreset> = {
     samplePromptPrefix:
       'Cozy handcrafted stop-motion claymation shot, soft modeling clay with subtle fingerprint texture, warm miniature lighting, shallow depth of field, charming playful motion, zero text',
     styleTag: 'clay',
+    previewImageUrl: '/src/assets/images/style_preview_clay_1798299603638.jpg',
   },
   paper_diorama: {
     id: 'paper_diorama',
@@ -193,6 +196,7 @@ export const VIDEO_STYLES: Record<VideoStyleId, VideoStylePreset> = {
     samplePromptPrefix:
       'Layered paper-cutout pop-up diorama animation, textured cardstock craft layers, warm side sunlight casting crisp soft shadows, playful storybook motion, zero text',
     styleTag: 'paper',
+    previewImageUrl: '/src/assets/images/style_preview_paper_1798299605341.jpg',
   },
   macro_miniature: {
     id: 'macro_miniature',
@@ -206,6 +210,7 @@ export const VIDEO_STYLES: Record<VideoStyleId, VideoStylePreset> = {
     samplePromptPrefix:
       'Macro miniature tilt-shift cinematic shot, razor-thin shallow depth of field, golden-hour rim light, tiny dramatic world feel, ultra-crisp micro-textures, zero text',
     styleTag: 'macro',
+    previewImageUrl: '/src/assets/images/style_preview_macro_1798299605562.jpg',
   },
   painted_storybook: {
     id: 'painted_storybook',
@@ -219,6 +224,7 @@ export const VIDEO_STYLES: Record<VideoStyleId, VideoStylePreset> = {
     samplePromptPrefix:
       'Animated hand-painted gouache and watercolor storybook scene, textured cream paper grain, cozy golden morning palette, gentle magical motion, zero text',
     styleTag: 'watercolor',
+    previewImageUrl: '/src/assets/images/style_preview_storybook_1798299605770.jpg',
   },
   tabletop_diagrams: {
     id: 'tabletop_diagrams',
@@ -232,6 +238,7 @@ export const VIDEO_STYLES: Record<VideoStyleId, VideoStylePreset> = {
     samplePromptPrefix:
       'Warm sunlit tabletop shot with hands performing the step, delicate glowing amber vector diagrams tracing the motion, golden morning window light, photorealistic editorial look, zero text',
     styleTag: 'tabletop',
+    previewImageUrl: '/src/assets/images/style_preview_tabletop_1798299605891.jpg',
   },
 };
 

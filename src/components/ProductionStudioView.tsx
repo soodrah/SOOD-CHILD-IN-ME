@@ -1479,7 +1479,7 @@ export function ProductionStudioView({
                           {VIDEO_STYLES[videoStyle].description}
                         </span>
                       </div>
-                      <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                      <div className="grid grid-cols-2 lg:grid-cols-3 gap-2.5">
                         {VIDEO_STYLE_LIST.map((styleOpt) => {
                           const active = videoStyle === styleOpt.id;
                           return (
@@ -1497,16 +1497,32 @@ export function ProductionStudioView({
                                   `${styleOpt.samplePromptPrefix}, illustrating "${title || 'this story'}" with ${styleOpt.characterCue}`,
                                 );
                               }}
-                              className={`text-left px-3 py-2.5 rounded-lg border transition-colors ${
+                              aria-pressed={active}
+                              className={`group text-left rounded-lg border overflow-hidden transition-all flex flex-col ${
                                 active
-                                  ? 'bg-[#EAF1EF] border-[#1F4E46] text-[#1F2421]'
+                                  ? 'bg-[#EAF1EF] border-[#1F4E46] ring-1 ring-[#1F4E46] text-[#1F2421]'
                                   : 'bg-[#FAF8F4] border-[#E7E2D8] text-[#1F2421] hover:border-[#1F4E46]/60'
                               }`}
                             >
-                              <p className="text-xs font-semibold truncate">{styleOpt.label}</p>
-                              <p className="text-[11px] text-[#5C635D] mt-0.5 line-clamp-1">
-                                {styleOpt.description}
-                              </p>
+                              <div className="w-full aspect-video bg-[#E7E2D8]/50 overflow-hidden border-b border-[#E7E2D8]/80">
+                                <img
+                                  src={styleOpt.previewImageUrl}
+                                  alt={`${styleOpt.label} animation style preview`}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                                />
+                              </div>
+                              <div className="px-2.5 py-2 flex-1 flex flex-col justify-between gap-0.5">
+                                <div className="flex items-center justify-between gap-1.5">
+                                  <p className="text-xs font-semibold truncate">{styleOpt.label}</p>
+                                  {active && (
+                                    <Check className="w-3.5 h-3.5 text-[#1F4E46] shrink-0" />
+                                  )}
+                                </div>
+                                <p className="text-[11px] leading-snug text-[#5C635D] line-clamp-2">
+                                  {styleOpt.description}
+                                </p>
+                              </div>
                             </button>
                           );
                         })}
@@ -2564,12 +2580,76 @@ export function ProductionStudioView({
                             5. Long-form chapter stitcher (15–60 min episodes)
                           </h3>
                           <p className="text-xs text-[#5C635D] mt-0.5 leading-relaxed">
-                            Build a long story in <strong>chapters</strong> (up to 25 min &amp; 500 MB each),
-                            then combine <strong>2–12 chapters</strong> into one seamless master MP4.
-                            Matching chapters stitch almost instantly with zero quality loss.
+                            Think of a long video like a book: make each chapter separately, then glue
+                            them into one finished movie right here.
                           </p>
                         </div>
                       </div>
+
+                      <details className="rounded-lg border border-[#E7E2D8] bg-[#FAF8F4] px-4 py-3 text-xs text-[#1F2421] group">
+                        <summary className="cursor-pointer font-semibold text-[#1F4E46] select-none list-none flex items-center justify-between gap-2">
+                          <span>Step-by-step guide: How to make a 15–60 minute video (click to read)</span>
+                          <span className="text-[11px] font-normal text-[#5C635D] group-open:hidden">
+                            Show steps
+                          </span>
+                          <span className="text-[11px] font-normal text-[#5C635D] hidden group-open:inline">
+                            Hide steps
+                          </span>
+                        </summary>
+                        <div className="mt-3 pt-3 border-t border-[#E7E2D8] space-y-2.5 text-[#5C635D] leading-relaxed">
+                          <p>
+                            <strong className="text-[#1F2421]">When to use this:</strong> For short
+                            videos (under 15–20 min), you only need <strong>Steps 1–4</strong> above.
+                            Use <strong>Step 5</strong> only when your story is longer and feels easier
+                            to build in smaller chunks (like a 3-part or 4-part story).
+                          </p>
+                          <ol className="list-decimal pl-5 space-y-1.5 text-[#1F2421]">
+                            <li>
+                              <strong>Split your story into chapters (drafts).</strong> Click{' '}
+                              <strong>+ New draft</strong> for each part—for example:{' '}
+                              <em>“Paper Bridge — Chapter 1 (Intro)”</em>,{' '}
+                              <em>“Chapter 2 (The Experiment)”</em>, and{' '}
+                              <em>“Chapter 3 (The Big Reveal)”</em>.
+                            </li>
+                            <li>
+                              <strong>Keep the Format the same on every chapter.</strong> Choose{' '}
+                              <strong>Long 16:9</strong> for all of them so they match perfectly and
+                              glue together in just seconds.
+                            </li>
+                            <li>
+                              <strong>Finish each chapter using Steps 1–4.</strong> For each chapter
+                              draft, add your scenes, narration, and music, then click{' '}
+                              <strong>Assemble final video</strong>. (Tip: put the{' '}
+                              <em>egg-pop intro</em> only on Chapter 1 and the{' '}
+                              <em>egg-pop outro</em> only on the last chapter!)
+                            </li>
+                            <li>
+                              <strong>Glue them together right here in Step 5.</strong> Open your
+                              main/last draft, use the dropdown below to pick Chapter 1 → click{' '}
+                              <strong>Add chapter</strong>, then Chapter 2 → <strong>Add chapter</strong>,
+                              and so on. <em>(Already edited a part on your computer? Use{' '}
+                              <strong>Upload MP4 (500 MB)</strong> instead.)</em>
+                            </li>
+                            <li>
+                              <strong>Check the order &amp; click Stitch.</strong> Use the{' '}
+                              <strong>↑ / ↓</strong> arrows to put <strong>Ch 1, Ch 2, Ch 3…</strong>{' '}
+                              in order, then click <strong>Stitch chapters into 1 master video</strong>.
+                            </li>
+                            <li>
+                              <strong>Publish!</strong> Your finished movie automatically appears in
+                              Step 4 and on the <strong>Publish &amp; Schedule</strong> tab, ready to
+                              upload to YouTube (or download).
+                            </li>
+                          </ol>
+                          <p className="text-[11px] bg-white border border-[#E7E2D8] rounded-md px-3 py-2 text-[#5C635D]">
+                            <strong className="text-[#1F2421]">Quick tip:</strong> If a video is a
+                            huge 60-minute movie made in another app (like iMovie, CapCut, or DaVinci
+                            Resolve), upload it directly inside YouTube Studio—then come back to our{' '}
+                            <strong>SEO &amp; Audience</strong> tab to push your title, description,
+                            and tags in one click!
+                          </p>
+                        </div>
+                      </details>
 
                       <div className="flex flex-col sm:flex-row gap-2">
                         <select
